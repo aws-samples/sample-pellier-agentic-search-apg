@@ -220,3 +220,13 @@ def test_the_2b_table_fits_a_laptop_terminal_and_keeps_its_columns() -> None:
 def test_no_resend_line_when_the_turns_agree_or_the_check_fails(guide, recorded) -> None:
     finding = check.with_resend_hint(_finding(guide), _finding(recorded))
     assert finding.evidence == ["row"]
+
+
+def test_the_grid_says_when_it_cannot_be_drawn(monkeypatch, capsys) -> None:
+    def refuse(cfg):
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(workshop_check, "db_config", lambda env_path: {"host": "unreachable"})
+    monkeypatch.setattr(workshop_check, "connect", refuse)
+    assert check.lab_2_grid("Velvet Opera Cape") == []
+    assert "could not be drawn" in capsys.readouterr().err

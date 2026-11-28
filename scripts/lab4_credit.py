@@ -170,7 +170,6 @@ COLUMNS = {"in-process": "In Pellier (app)", "Gateway": "Through the Gateway (La
 ROWS = ((WHO, "Runs as"), (DOOR, "Pay a credit no one approved"),
         (INSERT, "Insert a credit row directly"), (UPDATE, "Raise a credit's amount directly"))
 _NEXT_DOOR = ("The credit function paid a credit no one approved.\nRaise your hand.")
-_PATH_WORDS = {"in-process": "Pellier", "Gateway": "the Gateway"}
 _NEXT_RUN = ("Run the 4B file; it makes your privileges live once every test passes.\n"
              f"Then run: {RUN_WORKSHEET}")
 _NEXT_DIRECT = ("The credit writer can still change tables directly.\n"
@@ -336,7 +335,6 @@ def judge_path(path: str, observed: Dict[str, str]) -> check.Finding:
         evidence.append(f"{label}: expected {want}, observed {got}")
         if got != want:
             differs.append(f"{label} came back {got}")
-    label = f"Credit writer through {_PATH_WORDS[path]}"
     if not differs:
         finding = check.Finding("4B", title, check.PASSED, EXPECTED,
                                 f"{len(WANT)} of {len(WANT)} tests passed", evidence)
@@ -344,10 +342,6 @@ def judge_path(path: str, observed: Dict[str, str]) -> check.Finding:
     finding = check.Finding("4B", title, check.FAILED, EXPECTED, "; ".join(differs), evidence,
                             f"which statement in the {REGION} region grants a table privilege a "
                             f"direct write can use? Fix it, then run {RUN_WORKSHEET}.")
-    door = str(observed.get(DOOR, "")) != WANT[DOOR]
-    seen = "; ".join(f"{label_.split(' directly')[0]}: {plain_answer(str(observed.get(label_)))}"
-                     for label_ in (INSERT, UPDATE) if str(observed.get(label_)) != WANT[label_])
-    del door, seen, label
     return _with_paths(check.with_rules(finding, HEADLINE, []), path, observed)
 
 

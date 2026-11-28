@@ -23,6 +23,7 @@ import re
 import sys
 import threading
 import time
+import unicodedata
 from typing import Any, Callable, Dict, List, Optional, TextIO, Tuple
 
 OFF_ENV = "PELLIER_LIVE_VIEW"
@@ -45,6 +46,10 @@ COPPER_RAMP_256 = (130, 137, 173, 180)
 COPPER, DIM, GREEN, OFF = "\033[38;5;173m", "\033[2m", "\033[32m", "\033[0m"
 CLEAR_DOWN, UP, CR = "\033[J", "\033[{}A", "\r"
 RING, DOT, CHECK, ARROW = "◌", "●", "✓", "\u2192"
+# The panel's first status (services/turn_steps.STATUS_UNDERSTANDING): a turn shows it before its
+# first event, which on AgentCore comes only once the Runtime has answered.
+UNDERSTANDING = "Understanding your request"
+_COLOUR = re.compile(r"\033\[[0-9;]*m")
 
 
 def colored() -> bool:
@@ -172,20 +177,21 @@ class LiveTurn:
         fold: When true the region keeps each finished step too and, at the end, folds the
             whole turn into one line (Lab 1's compact sends); else the trace prints finished
             steps above the region, as it always has.
+        status: The status shown until the first event, and again when a resend starts over.
     """
 
     def __init__(self, answer_lines: Callable[[str], List[str]], width: Callable[[], int],
                  step_line: Callable[[str, str], str],
                  done_line: Callable[[str, str, str], str],
                  fold: bool = False, stream: Optional[TextIO] = None,
-                 now: Callable[[], float] = time.monotonic) -> None:
+                 now: Callable[[], float] = time.monotonic, status: str = "") -> None:
         self.answer_lines, self.width, self.step_line = answer_lines, width, step_line
         self.done_line = done_line
         self.fold, self.now = fold, now
         self.stream = stream or sys.stdout
         self.lock = threading.RLock()
         self.reveal = Reveal(now)
-        self.status = ""
+        self.opening_status = self.status = status
         self.running: Dict[str, Tuple[str, str]] = {}
         # Each finished step once, by id: Pellier sends the Router step again when the turn ends.
         self.finished_steps: Dict[str, str] = {}
@@ -249,8 +255,11 @@ class LiveTurn:
         with self.lock:
             erase = self._erasure()
             if erase or leave:
-                self.stream.write(erase + leave)
-                self.stream.flush()
+                try:
+                    self.stream.write(erase + leave)
+                    self.stream.flush()
+                except OSError:
+                    pass  # the terminal itself is gone; there is nothing left on it to tidy
             self.drawn, self.frame = 0, ""
             if self._saved:
                 sys.stdout, sys.stderr = self._saved
@@ -263,7 +272,7 @@ class LiveTurn:
     def _begin(self) -> None:
         with self.lock:
             self.reveal = Reveal(self.now)
-            self.running, self.finished_steps, self.status = {}, {}, ""
+            self.running, self.finished_steps, self.status = {}, {}, self.opening_status
             self.steps_done, self.route = 0, ""
             self.draw()
 
@@ -358,8 +367,9 @@ class LiveTurn:
             seconds = int(elapsed)
             took = f"  {paint(f'{seconds} s', DIM)}" if seconds >= 5 else ""
             lines.append(f"  {breathing_dot(elapsed)} {self.status}{took}")
-        room = max(3, _rows() - 2)
-        return lines[-room:]
+        room, columns = max(3, _rows() - 2), self.width()
+        # One row each: a line that wrapped would leave its first row behind on every redraw.
+        return [_clip(line, columns) for line in lines[-room:]]
 
     def draw(self, force: bool = False) -> None:
         """Draw the region again when it changed, erase and lines in one write, so a terminal
@@ -432,6 +442,30 @@ def _rows() -> int:
 
 def _plain(text: str) -> str:
     return text
+
+
+def _cells(text: str) -> int:
+    """The columns ``text`` fills on a terminal: two for a wide character such as 漢."""
+    return sum(2 if unicodedata.east_asian_width(char) in "WF" else 1 for char in text)
+
+
+def _clip(line: str, columns: int) -> str:
+    """``line`` cut to ``columns`` visible columns, ending in an ellipsis and its colour reset."""
+    if _cells(_COLOUR.sub("", line)) <= columns:
+        return line
+    kept, seen, at = [], 0, 0
+    while at < len(line):
+        code = _COLOUR.match(line, at)
+        if code:
+            kept.append(code.group())
+            at = code.end()
+            continue
+        if seen + _cells(line[at]) > columns - 1:
+            break
+        kept.append(line[at])
+        seen += _cells(line[at])
+        at += 1
+    return "".join(kept) + "…" + (OFF if "\033[" in line else "")
 
 
 def _called(tool: str, tint: Callable[[str], str]) -> str:

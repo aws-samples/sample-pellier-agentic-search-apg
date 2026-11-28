@@ -332,12 +332,12 @@ SEND_REGIONS = {
            f"{_STARTERS}/lab-2-check-stock.sql"),
 }
 NEXT_AFTER_SEND = {
-    ("1A", True): ['In the guide, open Task 1A and read "Find the line and apply the provided '
-                   'fix".', "uv run scripts/lab_run.py solution --lab 1 --task 1A"],
+    ("1A", True): ['In the guide, open Task 1A and read "Apply the provided fix".',
+                   "uv run scripts/lab_run.py solution --lab 1 --task 1A"],
     ("1A", False): ['In the guide, open Task 1A and read "Prove the search ranks by meaning".',
                     "uv run scripts/lab1_check.py --task 1A"],
-    ("2A", True): ['In the guide, open Task 2A and read "Find the missing tool and apply the '
-                   'fix".', "uv run scripts/lab_run.py solution --lab 2 --task 2A"],
+    ("2A", True): ['In the guide, open Task 2A and read "Apply the provided fix".',
+                   "uv run scripts/lab_run.py solution --lab 2 --task 2A"],
     ("2A", False): ['In the guide, open Task 2A and read "Ask again and check the warehouse '
                     'record".', "uv run scripts/lab2_check.py --task 2A"],
 }
@@ -1345,7 +1345,7 @@ def live_turn(fold: bool, rail: str) -> Optional[live_view.LiveTurn]:
                                                             rail_tint(rail)),
                               done_line=live_view.check_line(TRACE_INDENT, TRACE_LABEL,
                                                              rail_tint(rail)),
-                              fold=fold)
+                              fold=fold, status=live_view.UNDERSTANDING)
 
 
 def _fold_line(live: live_view.LiveTurn, rail: str) -> str:

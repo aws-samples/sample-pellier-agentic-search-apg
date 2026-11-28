@@ -249,6 +249,13 @@ def _judge(**overrides: Any) -> check.Finding:
 
 
 class TestTheManagedVerdict:
+    def test_the_starter_gateway_row_points_to_part_1_not_to_a_deploy(self) -> None:
+        starter = lab4.render_rule(STARTER)
+        finding = _judge(deployed=starter, local_rule=starter, local_proved=False)
+        nexts = " ".join(rule.next_step for rule in finding.rules)
+        assert "deploy finishes" not in nexts
+        assert "Part 1" in nexts
+
     def test_a_cedar_denial_with_no_rows_is_proved_with_the_policy_identity(self) -> None:
         finding = _judge()
         assert finding.state == check.PASSED

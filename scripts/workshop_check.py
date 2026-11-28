@@ -298,17 +298,24 @@ def next_lines(steps: Sequence[str], width: Optional[int] = None) -> str:
     """``Next`` and what to read in the guide, then each command indented under it.
 
     The first step names the guide page to read; each later step is a command, printed whole
-    on its own line after ``Then run:`` so it copies as one command. The sentence wraps at
-    word breaks to ``width`` (the terminal's when omitted).
+    on its own line after ``Then run:`` so it copies as one command. A command too long to
+    share that line moves to the line below it, still whole. The sentence wraps at word
+    breaks to ``width`` (the terminal's when omitted).
     """
     if not steps:
         return ""
     first, *commands = steps
-    room = max(_NARROWEST, width or terminal_width()) - len("Next  ")
-    told = textwrap.wrap(first, width=room, break_long_words=False, break_on_hyphens=False)
+    columns = max(_NARROWEST, width or terminal_width())
+    told = textwrap.wrap(first, width=columns - len("Next  "), break_long_words=False,
+                         break_on_hyphens=False)
     lines = [f"Next  {told[0]}"] + [f"      {line}" for line in told[1:]]
-    return "\n".join(lines + [f"      Then run: {tint(command, COMMAND_COLOUR)}"
-                              for command in commands])
+    for command in commands:
+        shown = tint(command, COMMAND_COLOUR)
+        if len("      Then run: ") + len(command) <= columns:
+            lines.append(f"      Then run: {shown}")
+        else:
+            lines += ["      Then run:", f"      {shown}"]
+    return "\n".join(lines)
 
 
 def closing(label: str, passed: bool, task: str = "") -> str:

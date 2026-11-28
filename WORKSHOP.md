@@ -142,9 +142,8 @@ Anna wants a housewarming gift for $100 or less, in stock, with no candles.
   preference, never the budget, the stock rule or the exclusions. The check
   prints `Lab 1B check passed`.
 - **Lesson:** similarity decides the order; SQL decides what is eligible.
-- **Go deeper (optional):** `workshop/lab-1-words.sql` ranks her words with full-text search.
-  `workshop/lab-1-meaning.sql` lists eight products in name order with their
-  distance from the Stoneware Mugs' own embedding.
+- **Go deeper (optional):** `workshop/lab-1-fusion.sql` recomputes her fused scores, and
+  `workshop/lab-1-index.sql` compares exact and HNSW search across 50,000 products.
 - **Managed path:** the Gateway's store tools Lambda is packaged at
   provisioning from the finished copies of
   `pellier/backend/services/store_tools.py` and

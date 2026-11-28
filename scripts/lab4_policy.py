@@ -546,7 +546,7 @@ def _short_next(*, unchanged: bool, head_kept: bool, extra_policies: bool, yours
                 escaped: Sequence[str], counterfactual_holds: bool) -> str:
     """The diagnosis for this run in at most two short lines."""
     if unchanged:
-        return ('In the guide, open Task 4A and read "Apply the fix".\n'
+        return ('In the guide, open Task 4A and read "Apply the provided fix".\n'
                 f"Then run: {SOLUTION_4A}")
     if not head_kept:
         return "Your edit changed lines before the unless block.\nEdit only the final unless block."
@@ -836,10 +836,12 @@ def _managed_finding(state: str, observed: str, evidence: List[str],
             _card_rule(card.POLICY, card.policy_row(DENY, tool_ran=False)),
             _card_rule(card.RECORDED, card.not_written())])
     waiting = observed == NOT_DEPLOYED
+    told = next_step[:1].upper() + next_step[1:]
+    rule_next = "" if waiting else (_MANAGED_NEXT.get(state) or told
+                                     or "Run this check again after your deploy finishes.")
     rule = check.Rule("The Gateway enforces your rule", ok=None if state == check.COULD_NOT_CHECK
                       else False, expected="your rule deployed, and $100.01 denied",
-                      observed=observed, next_step="" if waiting else _MANAGED_NEXT.get(
-                          state, "Run this check again after your deploy finishes."))
+                      observed=observed, next_step=rule_next)
     return check.with_rules(finding, "", [rule])
 
 
@@ -866,7 +868,7 @@ def _deployed_rule_gap(deployed: Optional[str], local_rule: str, local_proved: b
         return _managed_finding(check.NOT_YET, NOT_DEPLOYED, evidence, step)
     if not local_proved:
         return _managed_finding(check.NOT_YET, "your rule is deployed but did not pass Part 1",
-                                evidence, "fix the rule until Part 1 passes, then deploy it again.")
+                                evidence, "fix the rule until Part 1 passes, then deploy it.")
     return None
 
 

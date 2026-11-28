@@ -209,7 +209,9 @@ Record the source commit, Region, provisioning time and each lab's time. A
 previous account's pass does not establish a new one's readiness. Dated records
 are under [docs/evidence](evidence/README.md).
 
-## Every account of an event, before participants arrive
+## Every account of an event, before participants arrive (event operators)
+
+This section is for the people who run an event. Participants never run it.
 
 Each box records its own readiness at the end of bootstrap, in its account's
 CloudWatch Logs (`/aws/pellier/readiness`): `READY FOR LAB 1`, or the first check

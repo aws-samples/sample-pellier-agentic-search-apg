@@ -222,9 +222,12 @@ def test_a_long_next_sentence_wraps_at_a_word_and_a_command_stays_whole() -> Non
     """Event 2026-11-10: a 131-column Next sentence broke mid-word at the terminal's edge."""
     for steps in [*check.NEXT_AFTER_PASS.values(), *lab_run.NEXT_AFTER_SEND.values()]:
         lines = check.next_lines(steps, width=100).splitlines()
-        commands = ["Then run: " + step for step in steps[1:]]
-        told = [line for line in lines if line.strip() not in commands]
-        assert all(len(line) <= 100 for line in told), told
+        commands: list = []
+        for step in steps[1:]:
+            commands += (["Then run: " + step] if len("      Then run: " + step) <= 100
+                         else ["Then run:", step])
+        told = lines[:len(lines) - len(commands)]
+        assert all(len(line) <= 100 for line in lines), lines
         assert " ".join(line.removeprefix("Next  ").strip() for line in told) == steps[0]
         assert [line.strip() for line in lines[len(told):]] == commands
     assert len(check.next_lines(check.NEXT_AFTER_PASS["4B"], width=100).splitlines()) == 3

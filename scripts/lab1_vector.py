@@ -350,7 +350,7 @@ def run_all(env_path: pathlib.Path = check.DEFAULT_ENV
                              ), [], Lookup(error=reason)
 
 
-APPLY_NEXT = ('In the guide, open Task 1A and read "Find the line and apply the provided fix".\n'
+APPLY_NEXT = ('In the guide, open Task 1A and read "Apply the provided fix".\n'
               f"Then run: {SOLUTION_COMMAND}")
 
 

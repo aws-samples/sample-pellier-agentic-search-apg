@@ -23,7 +23,7 @@ Level 400 · Four connected labs · 120 minutes
 
 ## What Pellier is
 
-Pellier is a fictional retail store built to explore how agents can use business data under explicit controls. **Ask Pellier** answers shoppers from the catalog, warehouse inventory, orders and support tickets in Aurora PostgreSQL. In the **Operator**, staff review an agent's investigation and approve or reject a proposed store credit.
+Pellier is a fictional retail store built to explore how agents can use business data under explicit controls. **Ask Pellier** answers shoppers from the catalog, warehouse inventory, orders and support tickets in Amazon Aurora PostgreSQL. In the **Operator**, staff review an agent's investigation and approve or reject a proposed store credit.
 
 The application combines the Strands Agents SDK, Amazon Bedrock models, and Amazon Bedrock AgentCore Runtime, Memory, Gateway and Policy. PostgreSQL supplies full-text search, pgvector, row-level security and the transaction controls behind each credit. SQL records and service traces let participants inspect what happened independently of the assistant's answer.
 
@@ -105,7 +105,7 @@ The managed credit path commits the new credit and its successful `tool_audit` r
 
 [The credit reconstruction check](scripts/follow_credit.py) correlates approval and credit rows with tool receipts, Gateway request identifiers, build fingerprints and service traces. A request-specific Gateway denial supports non-execution. An ALLOW decision or a missing Lambda span alone does not establish execution. CloudWatch delivery is asynchronous, and the workshop's pgAudit logs provide additional database evidence subject to their correlation limits.
 
-### Aurora and RDS for PostgreSQL
+### Amazon Aurora and Amazon RDS for PostgreSQL
 
 The supplied deployment uses **Aurora PostgreSQL Serverless v2**. Gateway Lambda reaches it through the [RDS Data API for Aurora](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/data-api.html). The SQL patterns for full-text search, pgvector, fusion, row-level security and transactional credits also apply to RDS for PostgreSQL, subject to its [supported extension versions](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.FeatureSupport.Extensions.html).
 
@@ -187,7 +187,7 @@ cp -r takeaway/governed-postgres-agent ~/.claude/skills/
 
 Then run `/governed-postgres-agent review <path>` on your team's agent code. Its [README](takeaway/governed-postgres-agent/README.md) covers other agents and a first run against Pellier.
 
-To reuse the code itself, start from `solutions/`, not the lab files: at HEAD each lab file still holds the fault its lab repairs. [`solutions/README.md`](solutions/README.md) maps each finished file to the file it replaces, and `CLAUDE.md` (also read as `AGENTS.md`) lists where each contract is enforced.
+To reuse the code itself, start from `solutions/`, not the lab files: on this branch each lab file still holds the fault its lab repairs. [`solutions/README.md`](solutions/README.md) maps each finished file to the file it replaces, and `CLAUDE.md` (also read as `AGENTS.md`) lists where each contract is enforced.
 
 ## Repository layout
 
@@ -204,7 +204,7 @@ To reuse the code itself, start from `solutions/`, not the lab files: at HEAD ea
 | `scripts/` | Database setup and migrations, catalog seeding, AgentCore deployment and lab checks |
 | `data/` | The 50,000-product catalog and its cached Cohere Embed v4 vectors |
 | `deploy/` | `deploy/own-account/`: the deployer and the four CloudFormation templates Workshop Studio also uses |
-| `docs/` | Workshop design notes (the story arc, transport, AgentCore readiness), the own-account guide and its evidence records |
+| `docs/` | Workshop design notes (the story arc, transport, AgentCore readiness, Memory actor and session, end-to-end identities), the own-account guide and its evidence records |
 | `tests/` | Deployment helpers for end-to-end runs and a performance smoke test |
 
 ## Tests
@@ -217,6 +217,8 @@ The [governed-quality workflow](.github/workflows/quality.yml) runs the backend,
 ```
 
 These checks run without AWS. The tests that need a database start a throwaway PostgreSQL 18 cluster with pgvector from the binaries on `PATH` or in `PG_BIN` and run the real setup scripts against it; without one they skip, and the workflow's `backend-postgres` job installs one and sets `PELLIER_REQUIRE_POSTGRES=1` so they fail there instead. Runtime, Gateway, Cedar and Lambda behavior is proven only in a provisioned account.
+
+## Optional: join live stock with data lake files
 
 The optional [aurora_analytics example](scripts/aurora_analytics.py) answers one question across live warehouse stock in Aurora and four weeks of sales and a delivery plan in Parquet files in Amazon S3, in a single SQL query: which products in stock today sell out before their next delivery. Run its `prepare`, `query`, `check` and `cleanup` commands on the workshop host after the required labs. `prepare` uploads the fixed [lake files](workshop/lake/) to a folder for this run in the workshop bucket. It creates the bucket and attaches the stack's lake reader role if needed. It creates two foreign tables and a separate read-only PostgreSQL login. Run `cleanup` on the same host so it can use the setup record to identify what this run created. It leaves the application's data and agent tools unchanged. The [SQL](workshop/aurora-analytics.sql) holds both questions. [`scripts/build_lake_files.py`](scripts/build_lake_files.py) rebuilds the files on a maintainer's laptop.
 

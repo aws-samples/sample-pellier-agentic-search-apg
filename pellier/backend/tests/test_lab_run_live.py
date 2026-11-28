@@ -10,7 +10,7 @@ import pathlib
 import re
 import subprocess
 import sys
-from typing import List
+from typing import List, Optional
 
 import pytest
 
@@ -34,8 +34,9 @@ class Terminal(io.StringIO):
         return True
 
 
-def screen(raw: str) -> List[str]:
-    """The lines a terminal shows after ``raw``, colours dropped."""
+def screen(raw: str, columns: Optional[int] = None) -> List[str]:
+    """The lines a terminal shows after ``raw``, colours dropped. With ``columns``, a line
+    that reaches the right edge wraps onto the next row, as a real terminal's does."""
     rows, row, col, at = [""], 0, 0, 0
     while at < len(raw):
         code = _ESCAPE.match(raw, at)
@@ -55,6 +56,9 @@ def screen(raw: str) -> List[str]:
             row, col = row + 1, 0
             rows.extend([""] * (row + 1 - len(rows)))
         else:
+            if columns and col >= columns:
+                row, col = row + 1, 0
+                rows.extend([""] * (row + 1 - len(rows)))
             line = rows[row].ljust(col)
             rows[row] = line[:col] + char + line[col + 1:]
             col += 1
@@ -127,6 +131,29 @@ def test_lab_1_folds_the_live_turn_to_one_line_above_the_counts(
     assert shown[question + 2].startswith("Full text (words)")
     assert not any(line.lstrip().startswith("Pellier:") for line in shown), (
         "Lab 1's compact send keeps the approved block: the answer folds away")
+
+
+@pytest.mark.parametrize("columns", [80, 100])
+def test_a_long_step_line_leaves_one_router_line_at_the_terminal_s_width(
+    fake, terminal: Terminal, monkeypatch: pytest.MonkeyPatch, columns: int,
+) -> None:
+    """Event audit, 28 Nov: a 1B finding of about 136 columns wrapped, the erase went up one row
+    too few on every redraw, and about 110 stale Router lines filled the screen."""
+    monkeypatch.setenv(lab_run.check.RELAYED_COLUMNS_ENV, str(columns))
+    fake.steps = STEPS
+    on(terminal, fake, "--task", "1B")
+    shown = screen(terminal.getvalue(), columns=columns)
+    assert sum("Router" in line for line in shown) == 1, shown
+    assert any(line.startswith("✓ Router → local Catalog agent") for line in shown)
+
+
+def test_an_agentcore_turn_shows_its_status_before_the_first_event(
+    terminal: Terminal,
+) -> None:
+    """AgentCore answers in one payload, so the first event can be seconds away."""
+    with contextlib.redirect_stdout(terminal):
+        live = lab_run.live_turn(fold=False, rail=lab_run.MANAGED)
+    assert live is not None and live.status == live_view.UNDERSTANDING
 
 
 def test_the_off_switch_prints_what_a_log_gets(

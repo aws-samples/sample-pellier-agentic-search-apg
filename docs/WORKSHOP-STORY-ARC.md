@@ -61,18 +61,15 @@ task letter.
 | 4A | `policies/credit_limit.cedar`, the final `unless` block | `uv run scripts/lab4_check.py --task 4A` | `Lab 4A check passed` |
 | 4B | `workshop/lab-4-credit-writer.sql`, `Credit writer - privileges` (its SQL file prints `Lab 4B privileges check passed`) | `uv run scripts/lab4_check.py --task 4B` | `Lab 4B check passed` |
 
-Lab 1's optional Go deeper ranks Anna's words with full-text search in
-`workshop/lab-1-words.sql` and measures meaning distances in `workshop/lab-1-meaning.sql`.
-It also keeps the RRF fusion file (`workshop/lab-1-fusion.sql`, region
-`PostgreSQL RRF - fusion expression`, `Lab 1 fusion check passed`). These are not
-additional tasks.
-Lab 4's "What you proved" runs the supplied `workshop/lab-4-absence.sql`
-(`Lab 4 absence check passed`). After Lab 3's token the supplied `workshop/lab-3-agent-workload.sql`
-reads the agent's workload from `pg_stat_statements` role by role (`Lab 3 workload check
-passed`). The Wrap-up runs the supplied `scripts/follow_credit.py`, which follows Jessica's
+Lab 1's optional Go deeper keeps the RRF fusion file (`workshop/lab-1-fusion.sql`, region
+`PostgreSQL RRF - fusion expression`, `Lab 1 fusion check passed`) and compares exact and
+HNSW search in `workshop/lab-1-index.sql`. These are not additional tasks.
+Lab 4's payment page ends with the supplied `workshop/lab-4-absence.sql`
+(`Lab 4 absence check passed`). The Wrap-up runs the supplied `scripts/follow_credit.py`, which
+follows Jessica's
 credit from her agent's ADOT span through AgentCore's spans and Aurora's rows to pgAudit's INSERT
-(`End-to-end check passed`), and its deep dive offers `workshop/wrap-up-reconstruct.sql`, the
-same Aurora joins in SQL (`Wrap-up reconstruction passed`). None of them is a task, and none
+(`End-to-end check passed`), then `workshop/wrap-up-reconstruct.sql`, the same Aurora joins in
+SQL (`Wrap-up reconstruction passed`). None of them is a task, and none
 writes.
 
 Every check prints three things: what was expected, what was observed, and the

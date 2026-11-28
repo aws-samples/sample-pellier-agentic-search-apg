@@ -512,3 +512,7 @@ def test_an_audit_line_cut_after_its_first_line_still_counts_the_write() -> None
     first_line = INSERT_LINE.split("\n", 1)[0]
     (write,) = trace.audited_writes([_event(first_line)])
     assert write["command"] == "INSERT" and write["key"] is None
+
+
+def test_a_call_with_no_identity_record_does_not_claim_the_token_was_accepted() -> None:
+    assert trace.identity_text({}, "nadia") == "No Identity record was found for this call"

@@ -820,7 +820,10 @@ def lab_2_grid(unknown: str, env_path: pathlib.Path = check.DEFAULT_ENV) -> List
         with check.connect(cfg) as conn:
             conn.autocommit = True
             proof = lab_2_proof(conn, unknown)
-    except Exception:  # noqa: BLE001 - the grid is a summary; the pass above stands
+    except Exception as exc:  # noqa: BLE001 - the grid is a summary; the pass above stands
+        print(check.tint(f"The Pellier map could not be drawn ({type(exc).__name__}). "
+                         "The result above stands.", check.DETAIL_COLOUR, sys.stderr),
+              file=sys.stderr)
         return []
     if proof is None:
         return []

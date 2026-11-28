@@ -4,6 +4,7 @@ only."""
 from __future__ import annotations
 
 import io
+import re
 import sys
 import threading
 from pathlib import Path
@@ -313,3 +314,59 @@ def test_the_lasting_lines_replace_the_region_in_the_same_write() -> None:
     assert last.startswith("\r") and live_view.CLEAR_DOWN in last
     assert last.endswith("Pellier: For a slow morning.\n")
     assert not any(write.endswith(live_view.CLEAR_DOWN) for write in screen.writes)
+
+
+class GoneTerminal(Terminal):
+    def write(self, text: str) -> int:
+        raise OSError("the terminal is gone")
+
+
+def test_stopping_after_the_terminal_has_gone_does_not_raise() -> None:
+    turn = _turn(Clock(), stream=GoneTerminal())
+    turn.drawn = 2
+    turn.stop("Pellier: done\n")
+    assert turn.drawn == 0
+
+
+def test_no_region_line_is_wider_than_the_terminal() -> None:
+    long = "x" * 150
+    turn = live_view.LiveTurn(
+        answer_lines=lambda text: [text], width=lambda: 60,
+        step_line=lambda label, tool: f"RUN {tool} {label}",
+        done_line=lambda label, finding, tool: f"DONE {label}: {finding}",
+        fold=True, stream=Terminal(), now=Clock())
+    turn.status = "Searching " + long
+    turn.running["step-1"] = (long, "search_products")
+    turn.finished_steps["route"] = "\033[1mDONE\033[0m Router: " + long
+    lines = turn.region()
+    plain = [re.sub(r"\033\[[0-9;]*m", "", line) for line in lines]
+    assert all(len(line) <= 60 for line in plain), plain
+    assert all(line.endswith("…") for line in plain)
+    assert lines[0].endswith("…\033[0m"), "a clipped coloured line still ends its colour"
+
+
+def test_a_turn_opens_with_the_panel_s_first_status_and_starts_over_with_it() -> None:
+    from services.turn_steps import STATUS_UNDERSTANDING
+
+    assert live_view.UNDERSTANDING == STATUS_UNDERSTANDING
+    turn = live_view.LiveTurn(
+        answer_lines=lambda text: [text], width=lambda: 100, step_line=lambda *a: "",
+        done_line=lambda *a: "", stream=Terminal(), now=Clock(), status=live_view.UNDERSTANDING)
+    assert any(live_view.DOT in line and live_view.UNDERSTANDING in line for line in turn.region())
+    turn.status = "Searching the catalog"
+    turn.begin()
+    assert turn.status == live_view.UNDERSTANDING
+
+
+def test_a_wide_character_takes_two_columns_when_a_line_is_clipped() -> None:
+    import unicodedata
+
+    def cells(text: str) -> int:
+        plain = re.sub(r"\033\[[0-9;]*m", "", text)
+        return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in plain)
+
+    turn = live_view.LiveTurn(
+        answer_lines=lambda text: [text], width=lambda: 30, step_line=lambda label, tool: label,
+        done_line=lambda *a: "", stream=Terminal(), now=Clock())
+    turn.running["step-1"] = ("漢字" * 40, "")
+    assert all(cells(line) <= 30 for line in turn.region())

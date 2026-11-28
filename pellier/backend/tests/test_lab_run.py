@@ -2296,7 +2296,7 @@ def test_the_first_send_shows_only_the_question_the_counts_the_lookup_and_one_ne
         "Storefront products closest to the Stoneware Pour-Over Set",
         "0 products returned.",
         "",
-        'Next  In the guide, open Task 1A and read "Find the line and apply the provided fix".',
+        'Next  In the guide, open Task 1A and read "Apply the provided fix".',
         "      Then run: uv run scripts/lab_run.py solution --lab 1 --task 1A"]
     shown = "\n".join(lines)
     for hidden in ("How it ranked", "Reading the table", "Router", "Path", "Pellier: ",
@@ -2529,7 +2529,7 @@ def test_one_1a_send_prints_the_counts_then_the_lookup_then_the_fix(
         *shown,
         ""]
     assert lines[start + 6 + len(shown)] == (
-        'Next  In the guide, open Task 1A and read "Find the line and apply the provided fix".')
+        'Next  In the guide, open Task 1A and read "Apply the provided fix".')
     assert "pgvector example" not in "\n".join(lines)
     [turn] = _turns(fake)
     assert turn["body"]["customer_id"] == "CUST-ANNA" and turn["body"]["source"] == "terminal"
@@ -2549,7 +2549,7 @@ def test_a_1a_send_whose_lookup_fails_exits_nonzero_and_sends_them_to_troublesho
     told = " ".join(captured.err.split())
     assert "Troubleshoot with Claude Code or go deeper" in told and "Lookup failed line" in told
     assert "installing the fix cannot repair" not in told
-    assert "Find the line and apply the provided fix" not in captured.out + captured.err
+    assert "Apply the provided fix" not in captured.out + captured.err
 
 
 def test_the_1b_send_records_its_turn_for_the_check_and_the_receipt(

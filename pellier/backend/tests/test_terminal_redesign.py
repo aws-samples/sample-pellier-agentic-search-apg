@@ -459,7 +459,7 @@ def test_1a_failure_shows_the_lookup_the_reason_and_the_next_step(
     assert code == 1
     assert lines[:2] == ["Storefront products closest to the Stoneware Pour-Over Set", shown]
     assert "nothing came back for any of the 4 searches" in out
-    assert 'read "Find the line and apply the provided fix"' in out
+    assert 'read "Apply the provided fix"' in out
     assert lines[-1] == "Lab 1A check failed"
 
 
@@ -528,3 +528,40 @@ def test_a_2b_check_that_did_not_pass_prints_no_grid(monkeypatch, capsys) -> Non
     monkeypatch.setattr(check, "refuse_missing_lab_file", lambda lab: False)
     assert lab2_check.main(["--task", "2B"]) == 1
     assert "SHOULD NOT PRINT" not in capsys.readouterr().out
+
+
+def test_the_lab_3b_table_reads_the_probes_whole_numbers() -> None:
+    rls = importlib.import_module("lab3_row_ownership_check")
+    own, orders, tickets = (label for label, _ in rls.READS[:3])
+    correct = {own: 2, orders: 0, tickets: 0, rls.WRITE_LABEL: rls.REFUSED}
+    matrix = rls.paths_matrix([rls.judge_path(path, dict(correct), 2) for path in rls.COLUMNS])
+    assert [[ok for ok, _ in row.cells] for row in matrix.rows] == [[True, True]] * 4
+    leak = dict(correct, **{tickets: 1})
+    matrix = rls.paths_matrix([rls.judge_path(path, dict(leak), 2) for path in rls.COLUMNS])
+    cells = {row.label: [ok for ok, _ in row.cells] for row in matrix.rows}
+    assert cells["Theo reads Jessica's tickets"] == [False, False]
+    assert cells["Theo reads his own tickets"] == [True, True]
+
+
+def test_every_apply_next_line_names_the_guides_heading() -> None:
+    lab_run = importlib.import_module("lab_run")
+    lab1_vector = importlib.import_module("lab1_vector")
+    lab4_policy = importlib.import_module("lab4_policy")
+    heading = 'read "Apply the provided fix"'
+    assert heading in " ".join(lab_run.NEXT_AFTER_SEND[("1A", True)])
+    assert heading in " ".join(lab_run.NEXT_AFTER_SEND[("2A", True)])
+    assert heading in lab1_vector.APPLY_NEXT
+    assert heading in lab4_policy._short_next(
+        unchanged=True, head_kept=True, extra_policies=False, yours=None, escaped=(),
+        counterfactual_holds=True)
+
+
+def test_a_long_command_moves_below_then_run_and_still_fits_100_columns() -> None:
+    lab_run = importlib.import_module("lab_run")
+    block = check.next_lines(['In the guide, read "Check your rule, then deploy it".',
+                              lab_run.DEPLOY], width=100)
+    plain = re.sub(r"\033\[[0-9;]*m", "", block)
+    assert max(len(line) for line in plain.splitlines()) <= 100
+    assert any(line.strip() == lab_run.DEPLOY for line in plain.splitlines())
+    short = re.sub(r"\033\[[0-9;]*m", "", check.next_lines(["Read it.", "uv run x.py"], width=100))
+    assert short.splitlines()[-1] == "      Then run: uv run x.py"

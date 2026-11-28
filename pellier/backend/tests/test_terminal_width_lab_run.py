@@ -103,7 +103,7 @@ def test_the_next_sentence_wraps_and_each_command_stays_whole(
                        "uv run scripts/lab3_check.py --task 3A", lab_run.DEPLOY)
     out = printed(capsys)
     assert "        Then run: uv run scripts/lab3_check.py --task 3A\n" in out
-    assert f"        Then run: {lab_run.DEPLOY}\n" in out
+    assert f"        Then run:\n        {lab_run.DEPLOY}\n" in out
 
 
 def test_lab_four_closing_separates_nadias_sign_in_from_the_next_step(

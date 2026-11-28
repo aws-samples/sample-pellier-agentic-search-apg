@@ -18,7 +18,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 SCHEDULE_TOTAL = re.compile(r"The schedule is (\d+) minutes\.")
 SCHEDULE_BLOCKS = re.compile(
-    r"The opening block takes (\d+):.*?Lab 1 takes (\d+), Lab 2 (\d+), Before Lab 3 \(.*?\) (\d+), "
+    r"The opening block takes (\d+):.*?Lab 1 takes (\d+), Lab 2 (\d+), From local agents to\s+AgentCore \(.*?\) (\d+), "
     r"Lab 3 (\d+), Lab 4 (\d+) and the\s+Wrap-up (\d+)\.",
     re.S,
 )

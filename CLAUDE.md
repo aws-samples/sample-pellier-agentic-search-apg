@@ -73,13 +73,11 @@ The `labs/` names are links to the application's own files. The participant buil
 3B and 4B in the marked region. 1A, 2A, 3A and 4A they apply by command after seeing the change
 (`uv run scripts/lab_run.py solution --lab N --task NX`); explain the change, do not write it
 for them. Task 3B writes the row-ownership predicate while the deploy runs, then challenges it.
-The supplied SQL file for Lab 1's meaning distances (`workshop/lab-1-meaning.sql`, in Lab 1's
-optional Go deeper), Lab 3's live row-level security check (`scripts/lab3_row_ownership_check.py`),
-the supplied SQL file for Lab 3's agent workload (`workshop/lab-3-agent-workload.sql`), Lab 4's
-keyed absence check (`workshop/lab-4-absence.sql`), Task 4B's check
-(`scripts/lab4_check.py --task 4B`), the Wrap-up's end-to-end check
-(`scripts/follow_credit.py`) and its reconstruction (`workshop/wrap-up-reconstruct.sql`) are
-run, not authored; none has a region to build.
+Lab 1's index comparison (`workshop/lab-1-index.sql`, in Go deeper), Lab 3's live row-level
+security check (`scripts/lab3_check.py --task 3B`), Lab 4's keyed absence check
+(`workshop/lab-4-absence.sql`), Task 4B's check (`scripts/lab4_check.py --task 4B`), the
+Wrap-up's end-to-end check (`scripts/follow_credit.py`) and its reconstruction
+(`workshop/wrap-up-reconstruct.sql`) are run, not authored; none has a region to build.
 Participants use four verbs: Run (run something supplied and read it), Apply (1A to 4A, a
 supplied change installed by command), Build (1B to 4B and Lab 1's optional fusion file) and
 Prove (the check that prints `Lab NX check passed`). Do not call a file a worksheet, an
@@ -260,8 +258,8 @@ deployed build fingerprint includes that edit. Do not move the task to an
 unpackaged file or infer deployed completion from source inspection.
 
 The schedule is 120 minutes. The opening block takes 20: the talk, then Getting started (about 3
-minutes; early arrivals may do it before). Then Lab 1 takes 20, Lab 2 15, Before Lab 3 (the one
-scheduled catch-up, then the move from local agents to AgentCore) 5, Lab 3 25, Lab 4 30 and the
+minutes; early arrivals may do it before). Then Lab 1 takes 20, Lab 2 15, From local agents to
+AgentCore (the one scheduled catch-up, then the move to AgentCore) 5, Lab 3 25, Lab 4 30 and the
 Wrap-up 5. Reading, deployment waits, and explanation share those allocations. These are targets
 pending a timed fresh-account rehearsal.
 

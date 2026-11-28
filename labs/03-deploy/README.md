@@ -35,16 +35,6 @@ the remembered record the check printed, his ticket read bound to `CUST-THEO`, a
 request staying on his account. The AgentCore console shows the Runtime, the Gateway and the
 Memory record.
 
-Then look from the database's side. This supplied SQL file reads `pg_stat_statements` and
-lists what each role ran: the agent's reads as `pellier_agent`, the app's own login, and one
-plan with the row policy inside it. It only reads.
-
-```bash
-psql -f workshop/lab-3-agent-workload.sql
-```
-
-It ends `Lab 3 workload check passed` once Theo's requests have run.
-
 ## Start this lab over
 
 In Code Editor choose **Terminal > Run Task > Reset Lab 3** (or run `uv run scripts/lab_run.py reset --lab 3`). It puts this lab back the way it was at the start and leaves the other labs alone.

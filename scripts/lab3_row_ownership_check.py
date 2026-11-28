@@ -258,15 +258,16 @@ _NEXT_MATRIX = ("Your rule lets Theo reach Jessica's rows.\n"
                 "Fix it in 3B-row-ownership.sql, run it, then run this check.")
 
 
-def _cell(label: str, answer: Optional[str], own: int) -> Tuple[Optional[bool], str]:
+def _cell(label: str, answer: Any, own: int) -> Tuple[Optional[bool], str]:
     """One table cell in plain words: whether the path did what the rule wants."""
     if answer is None:
         return None, "not checked"
     if label == WRITE_LABEL:
         return answer == REFUSED, "blocked" if answer == REFUSED else "allowed"
     if label == READS[0][0]:
-        return answer == str(own), f"{answer} shown"
-    return answer == "0", "none visible" if answer == "0" else f"{answer} visible"
+        return str(answer) == str(own), f"{answer} shown"
+    none = str(answer) == "0"
+    return none, "none visible" if none else f"{answer} visible"
 
 
 def paths_matrix(findings: Sequence[check.Finding]) -> Optional[check.Matrix]:

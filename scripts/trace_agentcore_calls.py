@@ -173,7 +173,7 @@ def calls_from_spans(spans: Iterable[Dict[str, Any]], tool: str) -> List[Dict[st
 
 def identity_text(call: Dict[str, Any], who: str) -> str:
     """What the Identity span says, in a sentence: whose sign-in the Gateway accepted."""
-    if not call.get("identity_checked", True):
+    if not call.get("identity_checked", False):
         return "No Identity record was found for this call"
     return f"Gateway accepted {who}'s sign-in token"
 

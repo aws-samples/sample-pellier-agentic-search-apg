@@ -33,11 +33,8 @@ The two SQL files run during their labs' deploys and print their own lines:
 prints `Lab 4B privileges check passed`. Lab 4 closes with the supplied
 `psql -f workshop/lab-4-absence.sql`.
 
-Two more supplied SQL files read the agent from the database's side and change nothing.
-After `Lab 3B check passed`, `psql -f workshop/lab-3-agent-workload.sql`
-lists the statements each role ran, from `pg_stat_statements`, and one plan with the row
-policy inside it; it ends `Lab 3 workload check passed`. In the Wrap-up's deep dive,
-`psql -f workshop/wrap-up-reconstruct.sql` rebuilds
+In the Wrap-up, `psql -f workshop/wrap-up-reconstruct.sql` reads the database and changes
+nothing. It rebuilds
 Jessica's credit from her request to the row with joins, and ends
 `Wrap-up reconstruction passed`. The Wrap-up's required `uv run scripts/follow_credit.py`
 adds the CloudWatch spans and pgAudit's INSERT to the same joins.
@@ -46,11 +43,9 @@ In Task 1B, `psql -f workshop/lab-1-receipt.sql` prints Anna's latest search rec
 record: the requirements she asked for, the ones the search kept, and the soft tags a retry
 dropped. It only reads.
 
-Optional, in Lab 1's Go deeper: `psql -f workshop/lab-1-words.sql` ranks her words with
-full-text search; `psql -f workshop/lab-1-meaning.sql` measures eight products against one
-product's own embedding, which sits at distance 0; `psql -f workshop/lab-1-fusion.sql`
-recomputes the fused scores her search recorded; and `psql -f workshop/lab-1-index.sql`
-compares exact and HNSW search, with and without the storefront filter. All four only read.
+Optional, in Lab 1's Go deeper: `psql -f workshop/lab-1-fusion.sql` recomputes the fused
+scores her search recorded, and `psql -f workshop/lab-1-index.sql` compares exact and HNSW
+search, with and without the storefront filter. Both only read.
 
 Only edit the lab's marked regions; there are nine. Python edits in Labs 1 and
 2 take effect at the next send, which restarts the backend. Lab 3's edits and

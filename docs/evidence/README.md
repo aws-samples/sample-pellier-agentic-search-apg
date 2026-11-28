@@ -27,4 +27,4 @@ the template's billed resources, and the list prices read that day.
 from a laptop against one provisioned event account: the requests it makes as a participant's
 browser would and what each answered (the Storefront page, Pellier's health and the Code
 Editor server's health), and the `--accounts` and `--recheck` rows, as
-described in [Every account of an event, before participants arrive](../AGENTCORE-READINESS.md#every-account-of-an-event-before-participants-arrive).
+described in [Every account of an event, before participants arrive](../AGENTCORE-READINESS.md#every-account-of-an-event-before-participants-arrive-event-operators).
