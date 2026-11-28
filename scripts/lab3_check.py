@@ -119,6 +119,9 @@ STAFF_ONLY = frozenset({"give_store_credit"})
 _NEXT_CUSTOMER_ID = "which of the nine tools take a customer_id?"
 
 
+# 3A is an Apply task: every failing rule points at the provided fix, never an edit.
+_INSTALL_3A = "Install the provided fix: uv run scripts/lab_run.py solution --lab 3 --task 3A"
+
 def probe_binding(bind: Callable[..., Dict[str, Any]], tool: str = PROBE_TOOL) -> Dict[str, str]:
     """A forged read through ``bind``, the server's binding, before it leaves Runtime.
 
@@ -182,16 +185,14 @@ def _published_rule(published: frozenset, managed: Sequence[str]) -> check.Findi
                                 "get_tickets is not published: scripts/deploy/"
                                 "gateway_tool_schemas.py withholds it", evidence, next_step)
         return _fail(label, finding, short_expected, "get_tickets is not published",
-                     "The Gateway still withholds get_tickets.\n"
-                     "Publish it in 3A-1-publish-tool.py.")
+                     "The Gateway still withholds get_tickets.\n" + _INSTALL_3A)
     unpublished = sorted(set(managed) - published)
     if unpublished:
         finding = check.Finding("3A", title, check.NOT_YET, expected,
                                 f"the Support agent asks for {_and(unpublished)}, which the "
                                 "Gateway does not publish", evidence, next_step)
         return _fail(label, finding, short_expected, f"{_and(unpublished)} not published",
-                     "The Support agent asks for a tool the Gateway withholds.\n"
-                     "Publish it in 3A-1-publish-tool.py.")
+                     "The Support agent asks for a tool the Gateway withholds.\n" + _INSTALL_3A)
     finding = check.Finding("3A", title, check.PASSED, expected,
                             f"{len(published)} of 9 tools published, get_tickets among them",
                             evidence)
@@ -212,8 +213,7 @@ def _reads_rule(managed: Sequence[str]) -> check.Finding:
                                 f"{_NEXT_CUSTOMER_ID} The reads among them are what his "
                                 "household request needs.")
         return _fail(label, finding, "get_orders and get_tickets", asks,
-                     "The Support agent doesn't ask for both of Theo's reads.\n"
-                     "Add get_orders and get_tickets in 3A-2-bind-caller.py.")
+                     "The Support agent doesn't ask for both of Theo's reads.\n" + _INSTALL_3A)
     finding = check.Finding("3A", title, check.PASSED, expected,
                             f"the Support agent asks for {asks}", evidence)
     return _pass(finding, check.Rule(label, "get_orders, get_tickets"))
@@ -259,9 +259,7 @@ def _bound_rule(bound: frozenset,
     return _pass(finding, check.Rule("Reads bound to the caller", "get_orders, get_tickets"))
 
 
-_NEXT_BIND_READS = ("A read still takes its customer from the request.\n"
-                    "Bind get_orders and get_tickets to the signed-in caller in "
-                    "3A-2-bind-caller.py.")
+_NEXT_BIND_READS = "A read still takes its customer from the request.\n" + _INSTALL_3A
 
 
 def _unbound_rules(unbound: Sequence[str],

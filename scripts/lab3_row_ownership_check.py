@@ -250,7 +250,7 @@ def judge_path(path: str, observed: Dict[str, Any], own_tickets: int) -> check.F
     return verdict
 
 
-COLUMNS = {"in-process": "In Pellier (app)", "Gateway": "Through the Gateway (Lambda)"}
+COLUMNS = {"in-process": "In Pellier (app)", "Gateway": "Gateway Lambda code (Data API)"}
 _ROWS = ((READS[0][0], "Theo reads his own tickets"), (READS[1][0], "Theo reads Jessica's orders"),
          (READS[2][0], "Theo reads Jessica's tickets"),
          (WRITE_LABEL, "Theo writes a ticket in Jessica's name"))

@@ -166,7 +166,7 @@ def file_stamp(worksheet: bytes) -> Optional[str]:
 
 
 HEADLINE = "Lab 4B: the database limits what the credit writer can change."
-COLUMNS = {"in-process": "In Pellier (app)", "Gateway": "Through the Gateway (Lambda)"}
+COLUMNS = {"in-process": "In Pellier (app)", "Gateway": "Gateway Lambda code (Data API)"}
 ROWS = ((WHO, "Runs as"), (DOOR, "Pay a credit no one approved"),
         (INSERT, "Insert a credit row directly"), (UPDATE, "Raise a credit's amount directly"))
 _NEXT_DOOR = ("The credit function paid a credit no one approved.\nRaise your hand.")

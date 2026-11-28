@@ -165,22 +165,22 @@ PSQL = "psql -f"
 NEXT_AFTER_TASK = {
     "1A": ['In the guide, open Task 1A and read "Prove the search ranks by meaning".',
            "uv run scripts/lab1_check.py --task 1A"],
-    "1B": ['In the guide, open Task 1B and read "Prove the retry".',
+    "1B": ['In the guide, open Task 1B and go to the step just below the two tabs.',
            "uv run scripts/lab_run.py send --lab 1 --task 1B",
            "uv run scripts/lab1_check.py --task 1B"],
     "2A": ['In the guide, open Task 2A and read "Ask again and check the warehouse record".',
            "uv run scripts/lab_run.py send --lab 2 --task 2A",
            "uv run scripts/lab2_check.py --task 2A"],
-    "2B": ['In the guide, open Task 2B and read "Prove the fix".',
+    "2B": ['In the guide, open Task 2B and go to the step just below the two tabs.',
            f"{PSQL} labs/02-ground/2B-check-stock.sql", "uv run scripts/lab2_check.py --task 2B"],
     "3A": ['In the guide, open Task 3A and read "Prove the fix".',
            "uv run scripts/lab3_check.py --task 3A", DEPLOY],
-    "3B": ['In the guide, open Task 3B and read "Test the ownership rule".',
+    "3B": ['In the guide, open Task 3B and go to the step just below the two tabs.',
            f"{PSQL} labs/03-deploy/3B-row-ownership.sql"],
     "4A": ['In the guide, open Task 4A and read "Check your rule, then deploy it".',
            "uv run scripts/lab4_check.py --task 4A", DEPLOY],
-    "4B": ['In the guide, open Task 4B and read "Prove the role writes only through the '
-           'function".', f"{PSQL} labs/04-govern/4B-credit-writer.sql",
+    "4B": ['In the guide, open Task 4B and go to the step just below the two tabs.',
+           f"{PSQL} labs/04-govern/4B-credit-writer.sql",
            "uv run scripts/lab4_check.py --task 4B"],
 }
 BACKEND_DIR = "pellier/backend/"

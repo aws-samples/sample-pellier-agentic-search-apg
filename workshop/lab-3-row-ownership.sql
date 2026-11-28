@@ -246,9 +246,8 @@ SELECT :lab_3_matched = :lab_3_probes AS lab_3_passed \gset
   \if :{?quiet_next}
   \else
     \echo ''
-    \echo 'Next  In the guide, read "Prove the deployed build".'
-    \echo '      When the deploy has finished, in the Pellier workshop terminal run:'
-    \echo '      uv run scripts/lab_run.py send --lab 3'
+    \echo 'Next  Stay in this terminal and ask Aurora for every ticket as Theo:'
+    \echo '      Task 3B, step 3. Then read "Prove the deployed build".'
   \endif
 \else
   ROLLBACK;

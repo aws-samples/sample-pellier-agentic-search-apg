@@ -185,7 +185,9 @@ def test_3a_failure_before_the_fix_shows_only_the_failing_rules() -> None:
     text = check.compact(check.combine("3A", lab3_check.HEADLINE_3A, findings))
     assert "get_tickets published on the Gateway" in text
     assert "the server sends CUST-JESSICA" in text
-    assert "Publish it in 3A-1-publish-tool.py" in text
+    assert "uv run scripts/lab_run.py solution --lab 3 --task 3A" in text
+    assert "Publish it in" not in text and "Add get_orders" not in text, (
+        "3A is an Apply task: its Next installs the provided fix, never an edit")
     assert "Evidence" not in text and "\u2713" not in text
 
 
@@ -565,3 +567,27 @@ def test_a_long_command_moves_below_then_run_and_still_fits_100_columns() -> Non
     assert any(line.strip() == lab_run.DEPLOY for line in plain.splitlines())
     short = re.sub(r"\033\[[0-9;]*m", "", check.next_lines(["Read it.", "uv run x.py"], width=100))
     assert short.splitlines()[-1] == "      Then run: uv run x.py"
+
+
+def test_a_build_task_s_installer_returns_to_the_step_below_the_two_tabs() -> None:
+    lab_run = importlib.import_module("lab_run")
+    for task in ("1B", "2B", "3B", "4B"):
+        first, *commands = lab_run.NEXT_AFTER_TASK[task]
+        assert f"Task {task}" in first and "just below the two tabs" in first, first
+        assert commands, f"{task} still names the commands to run there"
+
+
+def test_the_3b_pass_sends_the_reader_to_the_unfiltered_ticket_query() -> None:
+    for name in ("workshop/lab-3-row-ownership.sql", "workshop/starters/lab-3-row-ownership.sql",
+                 "solutions/lab-3-deploy/sql/lab-3-row-ownership-solution.sql"):
+        text = (REPO / name).read_text(encoding="utf-8")
+        passed = text.index("Lab 3B predicate check passed")
+        block = text[passed:text.index("\\endif", passed)]
+        assert "every ticket as Theo" in block, name
+
+
+def test_the_lambda_column_names_what_the_check_ran() -> None:
+    """The 3B and 4B checks run the Gateway Lambda's database code from the box over the RDS
+    Data API; they never call the live Gateway, so the column must not say they did."""
+    for name in ("lab3_row_ownership_check", "lab4_credit"):
+        assert importlib.import_module(name).COLUMNS["Gateway"] == "Gateway Lambda code (Data API)"
