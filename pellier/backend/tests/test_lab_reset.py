@@ -20,7 +20,8 @@ from typing import Any, Dict, List
 
 import pytest
 
-from tests.fresh_cluster import Cluster, fresh_db  # noqa: F401  (fixture import)
+from tests import psql_tables
+from tests.fresh_cluster import Cluster, fresh_db, fresh_db_copy  # noqa: F401  (fixture import)
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "scripts"))
@@ -31,6 +32,7 @@ lab_run = importlib.import_module("lab_run")
 lab1_retry = importlib.import_module("lab1_retry")
 lab2_check = importlib.import_module("lab2_check")
 lab3_check = importlib.import_module("lab3_check")
+lab4_policy = importlib.import_module("lab4_policy")
 
 WORKSPACE = REPO / "Pellier.code-workspace"
 SCHEMA = REPO / "scripts" / "migrations" / "001_schema.sql"
@@ -176,7 +178,7 @@ def test_the_stamps_each_worksheet_leaves_are_cleared() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Lab 4 refuses once a credit exists
+# Lab 4 clears Jessica's records in the transaction that restores her credit writer
 # ---------------------------------------------------------------------------
 
 
@@ -184,6 +186,7 @@ class FakeCursor:
     def __init__(self, conn: "FakeConnection") -> None:
         self.conn = conn
         self.row: Dict[str, Any] = {}
+        self.rowcount = -1
 
     def __enter__(self) -> "FakeCursor":
         return self
@@ -193,23 +196,24 @@ class FakeCursor:
 
     def execute(self, sql: str, params: Any = None) -> None:
         self.conn.statements.append(sql)
+        self.conn.params.append(params)
         if self.conn.fail_on and self.conn.fail_on in sql:
             raise RuntimeError("simulated database failure")
-        if "store_credits" in sql:
-            self.row = {"n": self.conn.credits}
-        else:
-            self.row = {"now": self.conn.clock}
+        self.rowcount = next((n for table, n in self.conn.rows.items() if table in sql), 0)
+        self.row = {"now": self.conn.clock}
 
     def fetchone(self) -> Dict[str, Any]:
         return self.row
 
 
 class FakeConnection:
-    def __init__(self, credits: int = 0) -> None:
-        self.credits = credits
+    def __init__(self, rows: Dict[str, int] = None) -> None:
+        self.rows = rows or {}
         self.clock = datetime(2026, 10, 15, 12, 0, 5, tzinfo=timezone.utc)
         self.statements: List[str] = []
+        self.params: List[Any] = []
         self.commits = 0
+        self.rollbacks = 0
         self.closed = False
         self.fail_on = ""
 
@@ -220,7 +224,7 @@ class FakeConnection:
         self.commits += 1
 
     def rollback(self) -> None:
-        pass
+        self.rollbacks += 1
 
     def close(self) -> None:
         self.closed = True
@@ -237,23 +241,59 @@ def run_reset(lab: int, repo: Path, conn: FakeConnection, events: List[str]) -> 
     return lines
 
 
-def test_lab_four_refuses_after_a_credit_and_changes_nothing(tmp_path: Path) -> None:
+PAID = {"UPDATE pellier.orders": 2, "DELETE FROM pellier.store_credits": 1,
+        "tool = 'store_credit_request'": 1, "DELETE FROM pellier.approvals": 2}
+
+
+def test_lab_four_clears_jessicas_records_with_her_writer_in_one_transaction(
+    tmp_path: Path,
+) -> None:
+    """Owner, 28 Nov event walk: after a credit, Reset Lab 4 just works. Jessica's credit, the
+    reviews and request behind it, and the orders it covered go back with the privileges."""
     repo = make_repo(tmp_path)
     for exercise in all_exercises():
         edit(repo, exercise)
-    conn = FakeConnection(credits=1)
+    conn = FakeConnection(rows=PAID)
     events: List[str] = []
 
-    with pytest.raises(lab_reset.LabResetError) as refused:
-        run_reset(4, repo, conn, events)
+    lines = run_reset(4, repo, conn, events)
 
-    assert "reset the whole workshop" in str(refused.value)
-    assert "bash scripts/reset-governed-workshop.sh" in str(refused.value)
-    assert exercises._check(repo, 4) != []
-    assert events == []
-    assert all("give_store_credit" not in s for s in conn.statements)
-    assert check.reset_point(4) is None
+    where = {table: next(i for i, sql in enumerate(conn.statements) if table in sql)
+             for table in PAID}
+    privileges = next(i for i, sql in enumerate(conn.statements) if "pellier_credit_writer" in sql)
+    reviews = max(i for i, sql in enumerate(conn.statements)
+                  if "DELETE FROM pellier.approvals" in sql)
+    assert where["UPDATE pellier.orders"] < where["DELETE FROM pellier.store_credits"] \
+        < where["tool = 'store_credit_request'"] < reviews < privileges
+    assert conn.commits == 1, "the clear and the privileges commit together"
+    for index in where.values():
+        assert conn.params[index] == {"customer": "CUST-JESSICA"}
+    assert not any(word in sql.upper() for sql in conn.statements
+                   for word in ("TRUNCATE", "RESTART", "SETVAL")), "review ids are never reused"
+    shown = " ".join(" ".join(lines).split())
+    assert ("cleared Jessica's Lab 4 rows: 1 store credit, 2 reviews, 1 request; 2 returned "
+            "orders hold no credit again") in shown
+    assert "tool_audit" in shown and "refuses" not in shown
+    assert exercises._check(repo, 4) == []
+    assert events == ["managed 4"]
+    assert check.reset_point(4) == conn.clock
     assert conn.closed
+
+
+def test_lab_four_says_when_there_was_nothing_to_clear(tmp_path: Path) -> None:
+    lines = run_reset(4, make_repo(tmp_path), FakeConnection(), [])
+    assert "no Lab 4 rows to clear" in " ".join(" ".join(lines).split())
+
+
+def test_a_failed_clear_rolls_back_and_leaves_agentcore_alone(tmp_path: Path) -> None:
+    conn = FakeConnection(rows=PAID)
+    conn.fail_on = "DELETE FROM pellier.approvals"
+    events: List[str] = []
+    with pytest.raises(lab_reset.LabResetError) as failed:
+        run_reset(4, make_repo(tmp_path), conn, events)
+    assert "the database was left as it was" in " ".join(str(failed.value).split())
+    assert (conn.commits, conn.rollbacks, events) == (0, 1, [])
+    assert check.reset_point(4) is None
 
 
 def test_a_reset_refuses_while_a_deploy_runs_and_changes_nothing(tmp_path: Path) -> None:
@@ -264,7 +304,7 @@ def test_a_reset_refuses_while_a_deploy_runs_and_changes_nothing(tmp_path: Path)
     repo = make_repo(tmp_path)
     for exercise in all_exercises():
         edit(repo, exercise)
-    conn = FakeConnection(credits=0)
+    conn = FakeConnection()
     events: List[str] = []
     held = deploy_lock.hold(deploy_lock.lock_path(repo / ".agentcore-project" / "pellier"),
                             "participant")
@@ -288,7 +328,7 @@ def test_lab_four_resets_while_no_credit_exists(tmp_path: Path) -> None:
     for exercise in all_exercises():
         edit(repo, exercise)
 
-    run_reset(4, repo, FakeConnection(credits=0), [])
+    run_reset(4, repo, FakeConnection(), [])
 
     assert exercises._check(repo, 4) == []
     assert exercises._check(repo, 3) != []
@@ -495,7 +535,7 @@ def test_a_backend_that_cannot_be_restarted_is_reported_not_waited_for(tmp_path:
 
 
 def test_lab_three_starts_again_at_task_3a_because_its_deploy_moves_the_rail() -> None:
-    assert lab_reset.next_step(3) == "start Task 3A again from labs/03-deploy/README.md."
+    assert lab_reset.next_step(3) == "In the guide, open Task 3A and start it again."
     assert "lab3-start" not in lab_reset.next_step(3)
     assert "Task 1A" in lab_reset.next_step(1)
 
@@ -610,11 +650,11 @@ def test_the_command_is_wired_into_lab_run(monkeypatch: pytest.MonkeyPatch,
 def test_a_refused_reset_exits_one_with_the_reason(monkeypatch: pytest.MonkeyPatch,
                                                    capsys: pytest.CaptureFixture[str]) -> None:
     def refuse(lab: int, **_kw: Any) -> None:
-        raise lab_reset.LabResetError("1 store credit exists")
+        raise lab_reset.LabResetError("a deploy is running")
 
     monkeypatch.setattr(lab_reset, "reset_lab", refuse)
     assert lab_run.main(["reset", "--lab", "4"]) == 1
-    assert "1 store credit exists" in capsys.readouterr().err
+    assert "a deploy is running" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------------
@@ -665,6 +705,11 @@ TASK_COMMANDS = {
     "Reset Lab 4": "uv run scripts/lab_run.py reset --lab 4",
     "Reset the whole workshop": "bash scripts/reset-governed-workshop.sh",
     "Repair workshop files": "uv run scripts/repair_workshop_files.py",
+    "Fast track: finish Labs 1 and 2": "uv run scripts/lab_run.py fast-track",
+    "Finish Lab 1": "uv run scripts/lab_run.py finish --lab 1",
+    "Finish Lab 2": "uv run scripts/lab_run.py finish --lab 2",
+    "Finish Lab 3": "uv run scripts/lab_run.py finish --lab 3",
+    "Finish Lab 4": "uv run scripts/lab_run.py finish --lab 4",
 }
 
 
@@ -672,7 +717,8 @@ def workspace_tasks() -> Dict[str, Any]:
     return json.loads(WORKSPACE.read_text(encoding="utf-8"))["tasks"]
 
 
-def test_the_workspace_has_a_task_for_each_reset() -> None:
+def test_the_workspace_has_a_task_for_each_reset_and_catch_up() -> None:
+    """Owner, 28 Nov event walk: every catch-up is a Run Task too, as easy to find as a reset."""
     labels = {task["label"]: task for task in workspace_tasks()["tasks"]}
     assert set(labels) == set(TASK_COMMANDS)
     for label, command in TASK_COMMANDS.items():
@@ -848,12 +894,89 @@ def test_a_reset_is_idempotent(fresh_db: Cluster) -> None:
     assert snapshot(fresh_db) == fresh
 
 
-def test_a_credit_blocks_lab_four_on_a_real_ledger(fresh_db: Cluster) -> None:
-    conn = connect(fresh_db)
-    try:
-        assert lab_reset.credit_blocker(conn) is None
-    finally:
-        conn.close()
+def _private(cluster: Cluster) -> Any:
+    import psycopg
+    from psycopg.rows import dict_row
+    return psycopg.connect(host=str(cluster.socket), port=5432, user="postgres",
+                           dbname="postgres", autocommit=True, row_factory=dict_row)
+
+
+def _pay_jessica(cluster: Cluster) -> Dict[str, Any]:
+    """Lab 4 as the app writes it: her request, the review that answers it, Nadia's approval,
+    the credit and the Gateway's audit row under the review's write key."""
+    from services import store_tools
+    from services.turn_identity import new_turn_id
+
+    reason = "Two returned items, received"
+    with _private(cluster) as conn:
+        run = lab4_policy._runner(conn)
+        asked, investigated = new_turn_id(), new_turn_id()
+        store_tools.open_credit_request(
+            run, customer_id="CUST-JESSICA", reason="Please ask a person about a store credit",
+            source_turn_id=asked, requested_by_sub="sub-jessica", requester_kind="shopper")
+        review = store_tools.open_credit_review(
+            run, customer_id="CUST-JESSICA", amount_cents=10000, reason=reason,
+            source_turn_id=investigated, requested_by_sub="sub-nadia",
+            requester_kind="operator", order_ids=[20, 21])
+        store_tools.answer_credit_requests(run, customer_id="CUST-JESSICA",
+                                           investigation_turn_id=investigated,
+                                           review_id=review.id)
+        run("UPDATE pellier.approvals SET status = 'approved', decided_by = 'sub-nadia', "
+            "decided_at = now() WHERE id = %s", (review.id,))
+        hash_ = run("SELECT action_hash FROM pellier.approvals WHERE id = %s",
+                    (review.id,))[0]["action_hash"]
+        key = store_tools.execution_idempotency_key(review.id, hash_)
+        paid = store_tools.give_store_credit(run, customer_id="CUST-JESSICA", amount_cents=10000,
+                                             reason=reason, idempotency_key=key,
+                                             issued_by="sub-nadia")
+        assert paid["status"] == "success", paid
+        run("INSERT INTO pellier.tool_audit (session_id, tool, caller, args, result, latency_ms) "
+            "VALUES ('turn-desk', 'give_store_credit', 'gateway', %s::jsonb, %s::jsonb, 7)",
+            (json.dumps({"idempotency_key": key}), json.dumps(paid)))
+        probe = lab4_policy.ensure_probe_review(conn, staff_sub="sub-nadia")
+        lab4_policy.record_probe_attempt(conn, probe["id"], lab4_policy.attempt_for(
+            {"outcome": "deny", "cedar_denial": True}, probe["idempotency_key"], {}))
+    return {"review": review.id, "key": key, "probe": probe["id"]}
+
+
+def _absence(cluster: Cluster) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [str(cluster.bin / "psql"), "-X", "-h", str(cluster.socket), "-U", "postgres",
+         "-d", "postgres", "-P", "pager=off", "-f", str(REPO / "workshop" / "lab-4-absence.sql")],
+        capture_output=True, text=True, timeout=60)
+
+
+def test_after_a_lab_four_reset_jessica_is_paid_once_more_under_a_new_key(
+    request: pytest.FixtureRequest,
+) -> None:
+    """Pay, reset, pay again, on a cluster of its own: tool_audit rows never leave a cluster.
+    The first round's audit row stays, and the new review's id is new, so its write key never
+    meets that row and the absence check reads 0 and 0, then 1 and 1, as on a first run."""
+    with fresh_db_copy(request.session) as cluster:
+        first = _pay_jessica(cluster)
+        conn = connect(cluster)
+        try:
+            lab_reset.apply_database(conn, 4)
+        finally:
+            conn.close()
+        left = cluster.psql(
+            "SELECT (SELECT count(*) FROM pellier.store_credits) || ' ' "
+            "|| (SELECT count(*) FROM pellier.approvals WHERE customer_id = 'CUST-JESSICA') || ' ' "
+            "|| (SELECT count(*) FROM pellier.orders WHERE store_credit_id IS NOT NULL) || ' ' "
+            "|| (SELECT count(*) FROM pellier.tool_audit)")
+        assert left == "0 0 0 1", "her rows are gone; the audit row stays"
+
+        second = _pay_jessica(cluster)
+        assert second["review"] > first["probe"] > first["review"]
+        assert second["key"] != first["key"]
+        done = _absence(cluster)
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert list(psql_tables.table_with(done.stdout, "Request")) == [
+            {"Request": "Denied $100.01 request", "Credit rows": "0",
+             "Audit rows that applied it": "0"},
+            {"Request": "Jessica's $100.00 credit", "Credit rows": "1",
+             "Audit rows that applied it": "1"}]
+        assert "Lab 4 absence check passed" in done.stdout
 
 
 # Evidence a reset must not let a check read ------------------------------------------------

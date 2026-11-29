@@ -117,9 +117,11 @@ def test_pellier_s_reply_is_white_not_the_terminal_s_grey(fake, terminal: Termin
     assert f"{lab_run.check.LOCAL_COLOUR}search_products" in raw, "the trace keeps its colours"
 
 
-def test_lab_1_folds_the_live_turn_to_one_line_above_the_counts(
+def test_lab_1_folds_the_steps_to_one_line_and_keeps_the_reply_above_the_counts(
     fake, terminal: Terminal,
 ) -> None:
+    """Owner, 28 Nov event walk: the tool calls and the reply a participant watched arrive stay
+    on screen, between the fold line and the counts."""
     fake.steps = STEPS
     on(terminal, fake, "--task", "1A")
     shown = screen(terminal.getvalue())
@@ -128,9 +130,13 @@ def test_lab_1_folds_the_live_turn_to_one_line_above_the_counts(
     assert fold == "✓ Router → local Catalog agent (gift), answered in 2 steps", (
         "the stand-in's Router finding, then the agent's own steps: its search and its "
         "ticket read, not the Router step")
-    assert shown[question + 2].startswith("Full text (words)")
-    assert not any(line.lstrip().startswith("Pellier:") for line in shown), (
-        "Lab 1's compact send keeps the approved block: the answer folds away")
+    assert "search_products" in shown[question + 2], "the agent's first tool call follows"
+    reply = next(i for i, line in enumerate(shown)
+                 if line.lstrip().startswith("Pellier: Answer to A housewarming gift"))
+    counts = next(i for i, line in enumerate(shown) if line.startswith("Full text (words)"))
+    assert question + 2 < reply < counts, "steps, then the reply, then the counts"
+    assert sum("Router" in line for line in shown) == 1, (
+        "the fold line names the Router; its own step line does not stay")
 
 
 @pytest.mark.parametrize("columns", [80, 100])

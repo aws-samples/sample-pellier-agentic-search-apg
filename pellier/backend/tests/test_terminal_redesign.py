@@ -490,20 +490,56 @@ def test_1a_passing_probes_do_not_pass_without_the_lookup_the_participant_reads(
 # The proved grid that ends Labs 1 and 2
 # ---------------------------------------------------------------------------
 def test_the_grid_after_lab_2_has_both_rows_and_counts_only_proved_labs() -> None:
-    rows = [("1 \u00b7 Retrieve", "Search by meaning and a retry that keeps Anna\u2019s rules",
+    rows = [("1 - Retrieve", "Search by meaning and a retry that keeps Anna\u2019s rules",
              "Anna\u2019s retry kept all three rules."),
-            ("2 \u00b7 Ground", "Inventory tool backed by Aurora",
+            ("2 - Ground", "Inventory tool backed by Aurora",
              "Brooklyn had 0 shirts. The Velvet Opera Cape had no catalog entry.")]
     lines = pellier_map.proved_grid(rows, width=200)
-    assert lines[0] == "What you\u2019ve proved \u00b7 2 of 4 labs"
-    assert lines[1].split() == ["Lab", "What", "you", "added", "What", "you", "proved"]
-    assert lines[2].startswith("1 \u00b7 Retrieve") and lines[3].startswith("2 \u00b7 Ground")
+    assert lines[0] == "What you\u2019ve proved (2 of 4 labs)"
+    cells = _grid_cells(lines)
+    assert cells[0] == ["Lab", "What you added", "What you proved"]
+    assert cells[1][0] == "1 - Retrieve" and cells[2][0] == "2 - Ground"
     unproved = pellier_map.proved_grid([(*rows[0][:2], None), rows[1]], width=200)
-    assert unproved[0].endswith("1 of 4 labs") and pellier_map.NOT_PROVED in unproved[2]
+    assert unproved[0].endswith("(1 of 4 labs)")
+    assert _grid_cells(unproved)[1][2] == pellier_map.NOT_PROVED
+
+
+def _grid_cells(lines):
+    """Each table row's cells, a wrapped cell's lines joined: the grid read as a table."""
+    rows, current = [], None
+    for line in lines[1:]:
+        if line.startswith("\u2502"):
+            parts = [part.strip() for part in line.strip("\u2502").split("\u2502")]
+            if current is None:
+                current = parts
+            else:
+                current = [f"{a} {b}".strip() for a, b in zip(current, parts)]
+        elif current is not None:
+            rows.append(current)
+            current = None
+    return rows
+
+
+@pytest.mark.parametrize("width", [70, 100, 200])
+def test_the_grid_is_a_boxed_table_that_fits_the_terminal(width: int) -> None:
+    """Owner, 28 Nov event walk: the proof reads as a table, each cell wrapping in its column."""
+    rows = [("1 - Retrieve", "Search by meaning and a retry that keeps Anna\u2019s rules",
+             "Anna\u2019s retry kept all three rules."),
+            ("2 - Ground", "Inventory tool backed by Aurora",
+             "Brooklyn had 0 shirts. The Velvet Opera Cape had no catalog entry.")]
+    lines = pellier_map.proved_grid(rows, width=width)
+    table = lines[1:]
+    assert table[0].startswith("\u250c") and table[-1].startswith("\u2514")
+    assert table[2].startswith("\u251c"), "a rule under the header"
+    assert "\u00b7" not in "".join(lines), "owner, 28 Nov: no middle dot in the grid"
+    assert len({len(line) for line in table}) == 1 and len(table[0]) <= width
+    assert _grid_cells(lines)[1] == ["1 - Retrieve",
+                                     "Search by meaning and a retry that keeps Anna\u2019s rules",
+                                     "Anna\u2019s retry kept all three rules."]
 
 
 def test_the_grid_wraps_to_a_narrow_terminal() -> None:
-    rows = [("2 \u00b7 Ground", "Inventory tool backed by Aurora",
+    rows = [("2 - Ground", "Inventory tool backed by Aurora",
              "Brooklyn had 0 shirts. The Velvet Opera Cape had no catalog entry.")]
     assert all(len(line) <= 70 for line in pellier_map.proved_grid(rows, width=70))
 
@@ -511,7 +547,7 @@ def test_the_grid_wraps_to_a_narrow_terminal() -> None:
 def test_the_2b_pass_prints_the_grid_then_the_resend(monkeypatch, capsys) -> None:
     finding = check.with_rules(check.Finding("2B", "t", check.PASSED, "e", "o"), "h",
                                [check.Rule("Velvet Opera Cape", "not carried")])
-    grid = pellier_map.proved_grid([("2 \u00b7 Ground", "Inventory tool backed by Aurora",
+    grid = pellier_map.proved_grid([("2 - Ground", "Inventory tool backed by Aurora",
                                      "Brooklyn had 0 shirts.")], width=100)
     monkeypatch.setattr(lab2_check, "run", lambda task, inputs: (finding, []))
     monkeypatch.setattr(lab2_check, "lab_2_grid", lambda unknown: grid)

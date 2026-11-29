@@ -17,10 +17,11 @@ four parts, and each is restored by the one source that defines it:
                   checks are told to ignore evidence older than a reset point instead
                   (see ``workshop_check.reset_point``)
 
-Lab 4 cannot be reset once a credit has been written: a credit, its approved review and
-its ``tool_audit`` row are the evidence the lab produces, and undoing them would be
-rewriting a ledger. The command refuses before it changes anything and points to the
-whole-workshop reset.
+Lab 4 also clears Jessica's rows, so she can be paid again: her credit request, the reviews
+her case opened (the 4A check's over-limit probe among them), the credit, and the credit id on
+the returned orders it covered. They go in the transaction that restores the credit-writer
+privileges. The deletes are plain: review ids are never reused, so a new review's write key
+can never match a ``tool_audit`` row the first round left.
 """
 
 from __future__ import annotations
@@ -106,7 +107,6 @@ COMMENT ON FUNCTION {_CREDIT_FUNCTION} IS NULL;""",
 # Labs whose Python or deployed package changed need the backend started again.
 RESTARTS_BACKEND = frozenset({1, 2, 3})
 
-LAB_DIRECTORY = exercises.lab_reference.LAB_FOLDERS
 START_TASK = {1: "1A", 2: "2A", 3: "3A", 4: "4A"}
 NOT_RESET = {
     1: "retrieval_receipts rows from earlier searches stay (append-only); Lab 1's check ignores "
@@ -114,7 +114,9 @@ NOT_RESET = {
     2: "tool_audit rows from earlier turns stay (append-only); Lab 2's checks ignore them now.",
     3: "tool_audit rows from earlier turns stay (append-only) and Lab 3's checks ignore them "
        "now. AgentCore Memory is not touched; the whole-workshop reset cleans it.",
-    4: "nothing the lab wrote can remain: the command refuses while a credit exists.",
+    4: "tool_audit rows from earlier calls stay (append-only). Lab 4's checks find rows by "
+       "each review's write key, and a new review never reuses an old key, so they ignore "
+       "them. AgentCore Memory is not touched; the whole-workshop reset cleans it.",
 }
 
 
@@ -197,30 +199,54 @@ def status(label: str, message: str, width: Optional[int] = None, stream: Any = 
     return "\n".join(out)
 
 
-def credit_blocker(conn: Any) -> Optional[str]:
-    """Why Lab 4 cannot be reset: the credit that exists, else None."""
-    with conn.cursor() as cur:
-        cur.execute("SELECT count(*) AS n FROM pellier.store_credits")
-        credits = int(cur.fetchone()["n"])
-    if credits == 0:
-        return None
-    return (f"{check.counted(credits, 'store credit')} {'exists' if credits == 1 else 'exist'}. "
-            "A credit, the review a person approved and its "
-            "tool_audit row are the evidence this lab produces, and none of them can be "
-            "undone from a lab. Nothing was changed. To start Lab 4 over from a clean ledger "
-            f"reset the whole workshop: {FULL_RESET}")
+# Lab 4's rows, all Jessica's: only her seeded returns can be credited. Children first, so
+# each foreign key is clear when its row goes: a request points at the review that answered it.
+LAB_4_CUSTOMER = "CUST-JESSICA"
+CLEAR_LAB_4 = (
+    ("orders", "UPDATE pellier.orders SET store_credit_id = NULL WHERE store_credit_id IN "
+               "(SELECT credit_id FROM pellier.store_credits WHERE customer_id = %(customer)s)"),
+    ("credits", "DELETE FROM pellier.store_credits WHERE customer_id = %(customer)s"),
+    ("requests", "DELETE FROM pellier.approvals WHERE customer_id = %(customer)s "
+                 "AND tool = 'store_credit_request'"),
+    ("reviews", "DELETE FROM pellier.approvals WHERE customer_id = %(customer)s"),
+)
 
 
-def apply_database(conn: Any, lab: int, repo: pathlib.Path = REPO) -> datetime:
-    """Run the lab's database piece in one transaction; return the database's clock after it."""
+@dataclass
+class Applied:
+    """What a lab's database piece did: the reset point, and the Lab 4 rows it cleared."""
+
+    point: datetime
+    cleared: Dict[str, int]
+
+
+def cleared_line(cleared: Dict[str, int]) -> str:
+    """The Lab 4 rows a reset removed, in the words the terminal prints."""
+    if not any(cleared.values()):
+        return "no Lab 4 rows to clear: Jessica has no credit, review or request"
+    return (f"cleared Jessica's Lab 4 rows: {check.counted(cleared['credits'], 'store credit')}, "
+            f"{check.counted(cleared['reviews'], 'review')}, "
+            f"{check.counted(cleared['requests'], 'request')}; "
+            f"{check.counted(cleared['orders'], 'returned order')} hold no credit again")
+
+
+def apply_database(conn: Any, lab: int, repo: pathlib.Path = REPO) -> Applied:
+    """Run the lab's database piece in one transaction, Lab 4's clear first.
+
+    Returns the database's clock after it and the rows the clear removed.
+    """
     sql = database_sql(lab, repo)
+    cleared: Dict[str, int] = {}
     try:
         with conn.cursor() as cur:
+            for name, statement in CLEAR_LAB_4 if lab == 4 else ():
+                cur.execute(statement, {"customer": LAB_4_CUSTOMER})
+                cleared[name] = max(cur.rowcount, 0)
             if sql is not None:
                 cur.execute(sql)
             conn.commit()
             cur.execute("SELECT clock_timestamp() AS now")
-            return cur.fetchone()["now"]
+            return Applied(cur.fetchone()["now"], cleared)
     except Exception as exc:  # noqa: BLE001 - a psycopg error rolls the transaction back
         conn.rollback()
         raise LabResetError(f"the database piece of Lab {lab} was not restored ({exc}). "
@@ -336,10 +362,6 @@ def reset_lab(
         raise LabResetError(deploy_lock.wrapped(f"{busy} {deploy_lock.REFUSE_RESET}"))
     conn = _open(connect)
     try:
-        if lab == 4:
-            blocked = credit_blocker(conn)
-            if blocked:
-                raise LabResetError(blocked)
         started = time.monotonic()
         try:
             restored = exercises.restore_lab(repo, lab, keep_edits=True)
@@ -355,11 +377,14 @@ def reset_lab(
                               f"from the originals ({', '.join(restored)})"))
 
         started = time.monotonic()
-        point = apply_database(conn, lab, repo)
+        applied = apply_database(conn, lab, repo)
+        if lab == 4:
+            report(status("+ OK", cleared_line(applied.cleared)))
         if lab in SHIPPED_BLOCKS:
             _timed(steps, f"database: {SHIPPED_BLOCKS[lab]}", started)
             report(status("+ OK", "reinstalled the original database piece "
                                   f"({SHIPPED_BLOCKS[lab]}, from {SCHEMA})"))
+        point = applied.point
         check.record_reset_point(lab, point)
         report(status("+ OK", f"reset point {point.astimezone(timezone.utc):%H:%M:%S} UTC: Lab "
                               f"{lab}'s checks ignore earlier turns"))
@@ -388,7 +413,7 @@ def reset_lab(
 def next_step(lab: int) -> str:
     """The page that starts the lab again. Lab 3 needs no switch first: the reset puts the
     rail back in process, and the lab's deploy moves Pellier onto AgentCore."""
-    return f"start Task {START_TASK[lab]} again from labs/{LAB_DIRECTORY[lab]}/README.md."
+    return f"In the guide, open Task {START_TASK[lab]} and start it again."
 
 
 def _open(connect: Optional[Callable[[], Any]]) -> Any:

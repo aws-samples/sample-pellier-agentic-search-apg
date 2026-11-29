@@ -22,10 +22,9 @@ check = importlib.import_module("workshop_check")
 lab_reset = importlib.import_module("lab_reset")
 lab_run = importlib.import_module("lab_run")
 
-CREDIT = ("1 store credit exists. A credit, the review a person approved and its tool_audit row "
-          "are the evidence this lab produces, and none of them can be undone from a lab. "
-          "Nothing was changed. To start Lab 4 over from a clean ledger reset the whole "
-          f"workshop: {lab_reset.FULL_RESET}")
+CREDIT = ("the database piece of Lab 4 was not restored (could not serialize access). Lab 4's "
+          "files were already put back to their originals; the database was left as it was. "
+          f"Run the reset again, or reset the whole workshop: {lab_reset.FULL_RESET}")
 SENTENCE = ("review 12 already credited Jessica; nothing is investigated, approved or "
             "written again, because the same key finds the first credit and writes nothing")
 
@@ -194,11 +193,14 @@ def test_a_status_line_wraps_under_its_text_and_a_short_one_stays_whole() -> Non
     assert lab_reset.status("+ OK", "short") == "  + OK    short"
 
 
+@pytest.mark.parametrize("lab", [3, 4])
 def test_the_reset_report_fits(
-        columns: int, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        lab: int, columns: int, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
     lines: List[str] = []
     point = datetime(2026, 10, 15, 12, 0, 5, tzinfo=timezone.utc)
-    monkeypatch.setattr(lab_reset, "apply_database", lambda conn, lab, repo: point)
+    cleared = {"orders": 2, "credits": 1, "requests": 1, "reviews": 2} if lab == 4 else {}
+    monkeypatch.setattr(lab_reset, "apply_database",
+                        lambda conn, lab, repo: lab_reset.Applied(point, cleared))
     monkeypatch.setattr(lab_reset.exercises, "restore_lab",
                         lambda repo, lab, keep_edits: ["labs/03-deploy/3B-row-ownership.sql"] * 3)
     monkeypatch.setattr(lab_reset.check, "record_reset_point", lambda lab, when: None)
@@ -208,10 +210,13 @@ def test_the_reset_report_fits(
         def close(self) -> None:
             pass
 
-    lab_reset.reset_lab(3, repo=tmp_path, connect=Conn, report=lines.append,
+    lab_reset.reset_lab(lab, repo=tmp_path, connect=Conn, report=lines.append,
                         managed=lambda lab: None, restart=lambda: "no systemd here")
     text = "\n".join(lines)
     assert_fits(text, columns)
-    assert "Not reset: " in text and "Next: start Task 3A again" in text
-    assert "backend not restarted (no systemd here); restart it yourself" in " ".join(
-        text.split())
+    assert "Not reset: " in text and f"Next: In the guide, open Task {lab}A" in text
+    if lab == 3:
+        assert "backend not restarted (no systemd here); restart it yourself" in " ".join(
+            text.split())
+    else:
+        assert "cleared Jessica's Lab 4 rows" in " ".join(text.split())

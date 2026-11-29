@@ -61,6 +61,86 @@
     "version": "2.0.0",
     "tasks": [
       {
+        "label": "Fast track: finish Labs 1 and 2",
+        "type": "shell",
+        "command": "if [ '${input:confirmFastTrack}' = 'Yes, finish Labs 1 and 2' ]; then uv run scripts/lab_run.py fast-track; else echo 'Cancelled. Nothing was changed.'; fi",
+        "options": {
+          "cwd": "${workspaceFolder:05 - Explore Pellier source}"
+        },
+        "presentation": {
+          "reveal": "always",
+          "panel": "dedicated",
+          "focus": true,
+          "clear": true,
+          "showReuseMessage": false
+        },
+        "problemMatcher": []
+      },
+      {
+        "label": "Finish Lab 1",
+        "type": "shell",
+        "command": "if [ '${input:confirmFinishLab1}' = 'Yes, finish Lab 1' ]; then uv run scripts/lab_run.py finish --lab 1; else echo 'Cancelled. Nothing was changed.'; fi",
+        "options": {
+          "cwd": "${workspaceFolder:05 - Explore Pellier source}"
+        },
+        "presentation": {
+          "reveal": "always",
+          "panel": "dedicated",
+          "focus": true,
+          "clear": true,
+          "showReuseMessage": false
+        },
+        "problemMatcher": []
+      },
+      {
+        "label": "Finish Lab 2",
+        "type": "shell",
+        "command": "if [ '${input:confirmFinishLab2}' = 'Yes, finish Lab 2' ]; then uv run scripts/lab_run.py finish --lab 2; else echo 'Cancelled. Nothing was changed.'; fi",
+        "options": {
+          "cwd": "${workspaceFolder:05 - Explore Pellier source}"
+        },
+        "presentation": {
+          "reveal": "always",
+          "panel": "dedicated",
+          "focus": true,
+          "clear": true,
+          "showReuseMessage": false
+        },
+        "problemMatcher": []
+      },
+      {
+        "label": "Finish Lab 3",
+        "type": "shell",
+        "command": "if [ '${input:confirmFinishLab3}' = 'Yes, finish Lab 3' ]; then uv run scripts/lab_run.py finish --lab 3; else echo 'Cancelled. Nothing was changed.'; fi",
+        "options": {
+          "cwd": "${workspaceFolder:05 - Explore Pellier source}"
+        },
+        "presentation": {
+          "reveal": "always",
+          "panel": "dedicated",
+          "focus": true,
+          "clear": true,
+          "showReuseMessage": false
+        },
+        "problemMatcher": []
+      },
+      {
+        "label": "Finish Lab 4",
+        "type": "shell",
+        "command": "if [ '${input:confirmFinishLab4}' = 'Yes, finish Lab 4' ]; then uv run scripts/lab_run.py finish --lab 4; else echo 'Cancelled. Nothing was changed.'; fi",
+        "options": {
+          "cwd": "${workspaceFolder:05 - Explore Pellier source}"
+        },
+        "presentation": {
+          "reveal": "always",
+          "panel": "dedicated",
+          "focus": true,
+          "clear": true,
+          "showReuseMessage": false
+        },
+        "problemMatcher": []
+      },
+      {
         "label": "Reset Lab 1",
         "type": "shell",
         "command": "if [ '${input:confirmResetLab1}' = 'Yes, reset Lab 1' ]; then uv run scripts/lab_run.py reset --lab 1; else echo 'Cancelled. Nothing was changed.'; fi",
@@ -159,6 +239,56 @@
     ],
     "inputs": [
       {
+        "id": "confirmFastTrack",
+        "type": "pickString",
+        "description": "Finish Labs 1 and 2 with the provided answers. Your files are backed up first, then Anna's and Marco's requests and all four checks run. Choose Cancel to do nothing.",
+        "options": [
+          "Cancel",
+          "Yes, finish Labs 1 and 2"
+        ],
+        "default": "Cancel"
+      },
+      {
+        "id": "confirmFinishLab1",
+        "type": "pickString",
+        "description": "Finish Lab 1 with the provided answers. Your files are backed up first, then Anna's requests and both checks run. Choose Cancel to do nothing.",
+        "options": [
+          "Cancel",
+          "Yes, finish Lab 1"
+        ],
+        "default": "Cancel"
+      },
+      {
+        "id": "confirmFinishLab2",
+        "type": "pickString",
+        "description": "Finish Lab 2 with the provided answers. Your files are backed up first, then Marco's requests and both checks run. Choose Cancel to do nothing.",
+        "options": [
+          "Cancel",
+          "Yes, finish Lab 2"
+        ],
+        "default": "Cancel"
+      },
+      {
+        "id": "confirmFinishLab3",
+        "type": "pickString",
+        "description": "Finish Lab 3 with the provided answers, including the AgentCore deploy, which takes a few minutes. Your files are backed up first. Choose Cancel to do nothing.",
+        "options": [
+          "Cancel",
+          "Yes, finish Lab 3"
+        ],
+        "default": "Cancel"
+      },
+      {
+        "id": "confirmFinishLab4",
+        "type": "pickString",
+        "description": "Finish Lab 4 with the provided answers, including the deploy. It can approve and execute Jessica's credit as Nadia. Your files are backed up first. Choose Cancel to do nothing.",
+        "options": [
+          "Cancel",
+          "Yes, finish Lab 4"
+        ],
+        "default": "Cancel"
+      },
+      {
         "id": "confirmResetLab1",
         "type": "pickString",
         "description": "Reset Lab 1 to its as-shipped start. Other labs are not touched. Choose Cancel to do nothing.",
@@ -191,7 +321,7 @@
       {
         "id": "confirmResetLab4",
         "type": "pickString",
-        "description": "Reset Lab 4 to its as-shipped start. Other labs are not touched. Choose Cancel to do nothing.",
+        "description": "Reset Lab 4 to its as-shipped start: the Cedar rule and the credit-writer privileges, and Jessica's credit, reviews and request are deleted so Nadia can pay her again. Your files are backed up first; her rows are not. Other labs are not touched. Choose Cancel to do nothing.",
         "options": [
           "Cancel",
           "Yes, reset Lab 4"

@@ -65,10 +65,10 @@ HEADLINE = ("Lab 1B: Anna's budget, stock rule and exclusion filter first, and s
 SEE_IT_IN_PELLIER = (
     "See it in Pellier (optional)",
     "Open the Pellier tab \u2192 Ask Pellier \u2192 Anna.",
-    "Find her latest \u201cSent from the terminal\u201d request. Turn on Builder view.",
+    "Find her latest \u201cSent from the terminal\u201d request.",
     "Under \u201cHow it ranked\u201d, look for \u201cKept\u201d.",
 )
-LAB_1_ROW = ("1 \u00b7 Retrieve", "Search by meaning and a retry that keeps Anna’s rules")
+LAB_1_ROW = ("1 - Retrieve", "Search by meaning and a retry that keeps Anna’s rules")
 _NUMBER_WORDS = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
                  "ten")
 SEARCH_PLAN = check.REPO / "pellier" / "backend" / "services" / "search_plan.py"

@@ -1565,41 +1565,150 @@ def _env_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on_agentcore: boo
     monkeypatch.setattr(lab_run, "ENV_FILE", env)
 
 
-ON_AGENTCORE = "(?s)runs in process, but Pellier is set to run on AgentCore.*Nothing was changed"
+BACK = "bash scripts/lab3-start.sh theo"
+
+
+def _switch_that_goes_local(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> List[str]:
+    """switch_to_local as the box runs it, reduced to its effect: the setting reads local."""
+    calls: List[str] = []
+
+    def switch(backend: Any, **kwargs: Any) -> None:
+        calls.append("local")
+        _env_file(tmp_path, monkeypatch, on_agentcore=False)
+
+    monkeypatch.setattr(lab_run, "switch_to_local", switch)
+    return calls
 
 
 @pytest.mark.usefixtures("box")
 @pytest.mark.parametrize("lab", [1, 2])
-def test_a_local_lab_will_not_start_once_pellier_runs_on_agentcore(
+def test_a_local_lab_s_catch_up_on_agentcore_goes_local_finishes_and_moves_back(
     lab: int, fake: FakeBackend, recovery_repo: Path, tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """After Lab 3's deploy, finish installed the answers, ran the SQL file and restarted the
-    backend, and only then refused at its send step. It refuses before it changes anything."""
+    """Owner, 28 Nov event walk: a catch-up just works. After Lab 3's deploy, finish for Lab 1
+    or 2 switches Pellier to the local agents, finishes the lab, then moves it back."""
     _env_file(tmp_path, monkeypatch, on_agentcore=True)
+    switched = _switch_that_goes_local(tmp_path, monkeypatch)
     commands = Commands()
-    with pytest.raises(lab_run.LabRunError, match=ON_AGENTCORE):
-        lab_run.finish(lab, lab_run.Backend(fake.url), lambda user: f"token-{user}",
-                       run=commands, repo=recovery_repo)
-    assert commands.ran == [] and _turns(fake) == []
-    for task in lab_run.TASKS:
-        assert (recovery_repo / f"work/{task}.py").read_text() == f"participant {task}\n"
+    lab_run.finish(lab, lab_run.Backend(fake.url), lambda user: f"token-{user}",
+                   run=commands, repo=recovery_repo)
+    assert switched == ["local"]
+    assert commands.ran[-1] == BACK and commands.ran.count(BACK) == 1
+    assert _turns(fake), "the lab's requests ran on the local agents"
+    out = capsys.readouterr().out
+    assert "Pellier runs on AgentCore" in out and f"Lab {lab} is finished" in out
 
 
 @pytest.mark.usefixtures("box")
-def test_the_fast_track_will_not_start_once_pellier_runs_on_agentcore(
+def test_the_fast_track_on_agentcore_goes_local_once_and_moves_back_once(
     fake: FakeBackend, recovery_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     _env_file(tmp_path, monkeypatch, on_agentcore=True)
+    switched = _switch_that_goes_local(tmp_path, monkeypatch)
     commands = Commands()
-    with pytest.raises(lab_run.LabRunError, match=ON_AGENTCORE):
-        lab_run.fast_track(lab_run.Backend(fake.url), lambda user: f"token-{user}",
-                           run=commands, repo=recovery_repo)
-    assert commands.ran == [] and _turns(fake) == []
-    assert "steps, usually about" not in capsys.readouterr().out
-    for task in lab_run.TASKS:
-        assert (recovery_repo / f"work/{task}.py").read_text() == f"participant {task}\n"
+    lab_run.fast_track(lab_run.Backend(fake.url), lambda user: f"token-{user}",
+                       run=commands, repo=recovery_repo)
+    assert switched == ["local"] and commands.ran[-1] == BACK and commands.ran.count(BACK) == 1
+    out = capsys.readouterr().out
+    assert "Fast track complete" in out
+    assert "Finish Labs 1 and 2 before deploying" not in out, "they are past that page"
+    assert lab_run.NEXT_AFTER_MOVING_BACK[0] in " ".join(out.split())
+
+
+@pytest.mark.usefixtures("box")
+def test_a_failed_catch_up_on_agentcore_still_moves_pellier_back(
+    fake: FakeBackend, recovery_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A step that fails must not leave a participant who had reached Lab 3 on the local agents."""
+    _env_file(tmp_path, monkeypatch, on_agentcore=True)
+    _switch_that_goes_local(tmp_path, monkeypatch)
+    commands = Commands(failing="lab1_check.py --task 1B")
+    with pytest.raises(lab_run.LabRunError):
+        lab_run.finish(1, lab_run.Backend(fake.url), lambda user: f"token-{user}",
+                       run=commands, repo=recovery_repo)
+    assert commands.ran[-1] == BACK
+
+
+class _BackFails(Commands):
+    """Commands whose move back to AgentCore fails, or raises when ``raises`` is set."""
+
+    def __init__(self, failing: str = "", raises: bool = False) -> None:
+        super().__init__(failing=failing)
+        self.raises = raises
+
+    def __call__(self, argv: List[str], **kwargs: Any) -> Any:
+        done = super().__call__(argv, **kwargs)
+        if self.ran[-1] != BACK:
+            return done
+        if self.raises:
+            raise OSError("bash: cannot execute")
+        return type("Completed", (), {"returncode": 1})()
+
+
+@pytest.mark.usefixtures("box")
+@pytest.mark.parametrize("raises", [False, True])
+def test_a_finished_lab_that_cannot_move_back_says_how(
+    raises: bool, fake: FakeBackend, recovery_repo: Path, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _env_file(tmp_path, monkeypatch, on_agentcore=True)
+    _switch_that_goes_local(tmp_path, monkeypatch)
+    with pytest.raises(lab_run.LabRunError) as stranded:
+        lab_run.finish(1, lab_run.Backend(fake.url), lambda user: f"token-{user}",
+                       run=_BackFails(raises=raises), repo=recovery_repo)
+    text = " ".join(str(stranded.value).split())
+    assert "The lab is finished" in text and BACK in text
+
+
+@pytest.mark.usefixtures("box")
+@pytest.mark.parametrize("raises", [False, True])
+def test_a_failed_step_keeps_its_error_and_still_names_the_way_back(
+    raises: bool, fake: FakeBackend, recovery_repo: Path, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The step's error is what the participant must act on; the stranded rail is told too."""
+    _env_file(tmp_path, monkeypatch, on_agentcore=True)
+    _switch_that_goes_local(tmp_path, monkeypatch)
+    with pytest.raises(lab_run.LabRunError) as failed:
+        lab_run.finish(1, lab_run.Backend(fake.url), lambda user: f"token-{user}",
+                       run=_BackFails(failing="lab1_check.py --task 1B", raises=raises),
+                       repo=recovery_repo)
+    assert "The lab is finished" not in str(failed.value)
+    out = " ".join(capsys.readouterr().out.split())
+    assert "Pellier stayed on the local agents" in out and BACK in out
+
+
+@pytest.mark.usefixtures("box")
+def test_a_switch_that_fails_after_writing_the_setting_still_moves_back(
+    fake: FakeBackend, recovery_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """switch_to_local writes the setting, then the restart can fail: the rail reads local."""
+    _env_file(tmp_path, monkeypatch, on_agentcore=True)
+
+    def half(backend: Any, **kwargs: Any) -> None:
+        _env_file(tmp_path, monkeypatch, on_agentcore=False)
+        raise lab_run.LabRunError("The backend did not come back after the restart.")
+
+    monkeypatch.setattr(lab_run, "switch_to_local", half)
+    commands = Commands()
+    with pytest.raises(lab_run.LabRunError, match="did not come back"):
+        lab_run.finish(2, lab_run.Backend(fake.url), lambda user: f"token-{user}",
+                       run=commands, repo=recovery_repo)
+    assert commands.ran == [BACK] and _turns(fake) == []
+
+
+@pytest.mark.usefixtures("box")
+def test_a_catch_up_on_the_local_agents_does_not_touch_the_rail(
+    fake: FakeBackend, recovery_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _env_file(tmp_path, monkeypatch, on_agentcore=False)
+    switched = _switch_that_goes_local(tmp_path, monkeypatch)
+    commands = Commands()
+    lab_run.finish(1, lab_run.Backend(fake.url), lambda user: f"token-{user}",
+                   run=commands, repo=recovery_repo)
+    assert switched == [] and BACK not in commands.ran
 
 
 @pytest.mark.usefixtures("box")
@@ -2168,6 +2277,20 @@ def test_local_puts_pellier_on_the_local_agents_from_either_mode(
 
 
 @pytest.mark.usefixtures("box")
+def test_a_catch_up_s_switch_leaves_out_the_way_back_it_takes_itself(
+    fake: FakeBackend, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _env_file(tmp_path, monkeypatch, on_agentcore=True)
+    fake.health_fields = {"use_agentcore_runtime": False}
+    lab_run.switch_to_local(lab_run.Backend(fake.url), run=_SwitchCommands(tmp_path / ".env"),
+                            repo=tmp_path, tell_the_way_back=False)
+    out = capsys.readouterr().out
+    assert "Pellier is running on the local agents" in out
+    assert "To move back" not in out and BACK not in out
+
+
+@pytest.mark.usefixtures("box")
 @pytest.mark.parametrize("health_fields", [
     {"use_agentcore_runtime": True}, {}, {"use_agentcore_runtime": "false"},
 ])
@@ -2256,20 +2379,25 @@ def test_local_takes_no_options(capsys: pytest.CaptureFixture[str]) -> None:
 
 @pytest.mark.usefixtures("box")
 @pytest.mark.parametrize("lab", [1, 2])
-def test_the_refusal_on_agentcore_names_the_one_command_and_no_file_edit(
+def test_a_catch_up_that_cannot_go_local_changes_nothing(
     lab: int, fake: FakeBackend, recovery_repo: Path, tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A catch-up on AgentCore still stops before it changes anything; going back is one command."""
+    """When the switch to the local agents refuses (a deploy is running, say), the catch-up stops
+    before any file, setting or turn changes, and does not try to move Pellier back."""
     _env_file(tmp_path, monkeypatch, on_agentcore=True)
+
+    def refuse(backend: Any, **kwargs: Any) -> None:
+        raise lab_run.LabRunError("A deploy is running. Nothing was changed.")
+
+    monkeypatch.setattr(lab_run, "switch_to_local", refuse)
     commands = Commands()
-    with pytest.raises(lab_run.LabRunError) as refused:
+    with pytest.raises(lab_run.LabRunError, match="Nothing was changed"):
         lab_run.finish(lab, lab_run.Backend(fake.url), lambda user: f"token-{user}",
                        run=commands, repo=recovery_repo)
-    text = str(refused.value)
-    assert "uv run scripts/lab_run.py local" in text and "Nothing was changed." in text
-    assert "USE_AGENTCORE_RUNTIME" not in text and ".env" not in text
     assert commands.ran == [] and _turns(fake) == []
+    for task in lab_run.TASKS:
+        assert (recovery_repo / f"work/{task}.py").read_text() == f"participant {task}\n"
 
 
 # ---------------------------------------------------------------------------

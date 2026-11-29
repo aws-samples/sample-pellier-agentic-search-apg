@@ -26,6 +26,8 @@ MAP_AFTER_TASK = {"3B": 3, "4B": 4}
 FIRST_MAPPED_LAB = 3
 GRID_HEADER = ("Lab", "What you added", "What you proved")
 NOT_PROVED = "Not proved yet: its checks do not pass now"
+# The borders and padding around three cells: "│ " + " │ " * 2 + " │".
+GRID_FRAME = 10
 DONE, NOW, LATER = "✓", "●", "·"
 JOIN = " ─ "
 
@@ -104,26 +106,36 @@ def finale(have: Mapping[str, bool], seen: Sequence[str]) -> str:
 
 def proved_grid(rows: Sequence[Tuple[str, str, Optional[str]]],
                 width: Optional[int] = None) -> List[str]:
-    """``What you’ve proved · N of 4 labs`` and one row per lab finished so far.
+    """``What you’ve proved (N of 4 labs)``, then a boxed table with one row per lab finished.
 
     Each row is ``(lab, what it added, what the participant proved)``; a lab whose checks do
-    not pass now has no proof and says so. The last two columns wrap to the terminal.
+    not pass now has no proof and says so. The table fits the terminal: the last two columns
+    wrap inside their own cells, and a rule separates the header and each lab.
     """
     proved = sum(1 for _lab, _added, proof in rows if proof)
     cells = [GRID_HEADER] + [(lab, added, proof or NOT_PROVED) for lab, added, proof in rows]
-    first = max(len(lab) for lab, _added, _proof in cells) + 2
-    room = (width or check.terminal_width()) - first - 2
+    first = max(len(lab) for lab, _added, _proof in cells)
+    room = (width or check.terminal_width()) - first - GRID_FRAME
     longest_added = max(len(added) for _lab, added, _proof in cells)
     longest_proof = max(len(proof) for _lab, _added, proof in cells)
     added_width = min(longest_added, room - min(longest_proof, room // 2))
-    proof_width = room - added_width
-    lines = [check.paint(f"What you\u2019ve proved \u00b7 {proved} of 4 labs", check.PASSED)]
-    for lab, added, proof in cells:
-        for left, right in zip_longest(textwrap.wrap(added, added_width),
-                                       textwrap.wrap(proof, proof_width), fillvalue=""):
-            lines.append(f"{lab:<{first}}{left:<{added_width}}  {right}".rstrip())
-            lab = ""
+    proof_width = min(longest_proof, room - added_width)
+    widths = (first, added_width, proof_width)
+    lines = [check.paint(f"What you\u2019ve proved ({proved} of 4 labs)", check.PASSED),
+             _rule("\u250c", "\u252c", "\u2510", widths)]
+    for index, (lab, added, proof) in enumerate(cells):
+        if index:
+            lines.append(_rule("\u251c", "\u253c", "\u2524", widths))
+        columns = [[lab], textwrap.wrap(added, added_width), textwrap.wrap(proof, proof_width)]
+        for parts in zip_longest(*columns, fillvalue=""):
+            lines.append("\u2502 " + " \u2502 ".join(
+                f"{part:<{size}}" for part, size in zip(parts, widths)) + " \u2502")
+    lines.append(_rule("\u2514", "\u2534", "\u2518", widths))
     return lines
+
+
+def _rule(left: str, middle: str, right: str, widths: Sequence[int]) -> str:
+    return left + middle.join("\u2500" * (size + 2) for size in widths) + right
 
 
 def passed_extras(task: str) -> List[str]:

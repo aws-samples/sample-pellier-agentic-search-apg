@@ -110,7 +110,7 @@ SELECT (SELECT count(*) FROM pellier.tool_audit
 SELECT * FROM (VALUES
     ('Denied $100.01 request', :'lab_4_denied_credit_rows', :'lab_4_denied_audit_rows'),
     ('Jessica''s $100.00 credit', :'lab_4_allowed_credit_rows', :'lab_4_allowed_audit_rows')
-) AS counts("Request", "Credit rows", "Tool calls that ran");
+) AS counts("Request", "Credit rows", "Audit rows that applied it");
 
 SELECT :lab_4_allowed_attempt_rows > 0 AS lab_4_has_attempts,
        format('%s other attempt%s for this key did not apply; the audit keeps %s.',

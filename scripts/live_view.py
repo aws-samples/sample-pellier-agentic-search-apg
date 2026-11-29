@@ -324,8 +324,9 @@ class LiveTurn:
         """The stream is complete: let the reveal end, then leave the turn's lasting lines.
 
         Returns True when the revealed answer is the final one, so the caller need not print
-        it again. Folding replaces the whole region with ``fold_line``. A view that failed
-        returns False, so the caller prints the answer as a log would.
+        it again. Folding puts ``fold_line`` in place of the Router's step and keeps the
+        agent's steps and the reply under it.
+        A view that failed returns False, so the caller prints the answer as a log would.
         """
         if self.failure:
             self.stop()
@@ -349,7 +350,13 @@ class LiveTurn:
             self.reveal.shown = self.reveal.target
             shown = self.reveal.shown
         if self.fold:
-            self.stop(leave=f"{fold_line}\n" if fold_line else "")
+            # The fold line names the Router's choice; the agent's steps and its reply stay.
+            steps = [line for step_id, line in self.finished_steps.items()
+                     if step_id != "route" and line]
+            reply = answer if answer.strip() else shown
+            lines = ([fold_line] if fold_line else []) + steps
+            lines += self.answer_lines(reply) if reply.strip() else []
+            self.stop(leave="".join(f"{line}\n" for line in lines))
             return True
         self.stop(leave="".join(f"{line}\n" for line in self.answer_lines(shown))
                   if shown.strip() else "")

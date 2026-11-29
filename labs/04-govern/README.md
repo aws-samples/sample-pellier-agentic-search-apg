@@ -38,7 +38,7 @@ for `pellier_credit_writer`; when any test fails, it undoes your change.
 
 ## Start this lab over
 
-In Code Editor choose **Terminal > Run Task > Reset Lab 4** (or run `uv run scripts/lab_run.py reset --lab 4`). It puts this lab back the way it was at the start and leaves the other labs alone. Once a credit has been written it stops and points you to **Reset the whole workshop**.
+In Code Editor choose **Terminal > Run Task > Reset Lab 4** (or run `uv run scripts/lab_run.py reset --lab 4`). It puts this lab back the way it was at the start and leaves the other labs alone. It also deletes Jessica's credit, reviews and request, so Nadia can pay her again.
 
 ## If you need a solution
 

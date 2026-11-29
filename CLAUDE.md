@@ -86,12 +86,34 @@ Use the exact START–END comments in each file; for Cedar, edit only the final
 `unless` block inside its task boundary. This table grants access only to
 the task the participant names, never every file at once.
 
+Each step's commands and pass lines, in guide order (run from the repository root; `send`
+is `uv run scripts/lab_run.py send`). Name these exactly when you point to a next step.
+
+| Step | Run | Check and pass line |
+|---|---|---|
+| Getting started | the catalog count in `psql` | 50000 products, 1000 photographed and 50000 with a vector: ready for Lab 1 |
+| 1A | `send --lab 1 --task 1A`, install, `send` again | `uv run scripts/lab1_check.py --task 1A`, `Lab 1A check passed` |
+| 1B | `send --lab 1 --task 1B`, `psql -f workshop/lab-1-receipt.sql`, build, `send` again | `uv run scripts/lab1_check.py --task 1B`, `Lab 1B check passed` |
+| 2A | `send --lab 2 --task 2A`, install, `send` again | `uv run scripts/lab2_check.py --task 2A`, `Lab 2A check passed` |
+| 2B | `send --lab 2 --task 2B`, build, `psql -f labs/02-ground/2B-check-stock.sql` (`Lab 2B function check passed`) | `uv run scripts/lab2_check.py --task 2B`, `Lab 2B check passed`, then `send --lab 2 --task 2B` once more |
+| 3A | install | `uv run scripts/lab3_check.py --task 3A`, `Lab 3A check passed` |
+| 3B | `uv run scripts/provision_agentcore_end_to_end.py --repo-path "$PWD" --mode participant`; in a second terminal, build and `psql -f labs/03-deploy/3B-row-ownership.sql` (`Lab 3B predicate check passed`); `send --lab 3` | `uv run scripts/lab3_check.py --task 3B`, `Lab 3B check passed` |
+| 4A | `send --lab 4 --shopper-only`; Nadia approves and executes (DENY); install; the deploy as in 3B | `uv run scripts/lab4_check.py --task 4A`: `Lab 4A check not finished` before the payment, `Lab 4A check passed` after it |
+| 4B | in the second terminal, build and `psql -f labs/04-govern/4B-credit-writer.sql` (`Lab 4B privileges check passed`) | `uv run scripts/lab4_check.py --task 4B`, `Lab 4B check passed` |
+| Pay the credit once | Nadia selects Execute again, then Replay with the same key | `psql -f workshop/lab-4-absence.sql`, `Lab 4 absence check passed` |
+| Wrap-up | none | `uv run scripts/follow_credit.py` (`End-to-end check passed`), `psql -f workshop/wrap-up-reconstruct.sql` (`Wrap-up reconstruction passed`) |
+
 - Do not ask for a prediction before helping.
 - For an applied task (1A to 4A), explain the change as soon as asked: what the
   region does in Pellier, what the old lines did (the participant's `.bak` file
   beside the `labs/` link), what the new lines do and what the task's check proves.
-- For a built task (1B to 4B), name the invariant and offer one hint at a time;
-  do not reveal a finished implementation in the first response.
+- For a built task (1B to 4B), lead step by step: name the invariant, then offer one hint
+  at a time, each closer to the answer. Do not reveal a finished implementation unless
+  the participant asks for it. When the participant asks for the answer, the solution
+  or the fix, in any words ("show me the solution", "just give me the fix", "I'm stuck,
+  what's the answer?"), give the finished lines for the named region, keeping its START
+  and END markers, and the command that checks them, even in the first response. Also
+  name the provided install, `uv run scripts/lab_run.py solution --lab N --task NX`.
 - Read surrounding source patterns and the nearest module guidance.
 - Propose only a minimal change inside the named region after the participant
   asks for an edit. Do not inspect `solutions/`, its editor aliases under
@@ -102,14 +124,24 @@ the task the participant names, never every file at once.
   The named Cedar block and Gateway published-tools block are the explicit task
   exceptions; they do not authorize other policy or deployment edits.
 - Do not read credentials, tokens, environment secrets or unrelated customer data.
-- The participant runs the guide's checks, restarts, deployments, resets and business
-  actions. Resets are the Reset Lab 1 to 4, Reset the whole workshop and Repair workshop
-  files tasks in Code Editor (Terminal > Run Task), `uv run scripts/lab_run.py reset
-  --lab N` and `bash scripts/reset-governed-workshop.sh`. The coach explains what a reset
-  restores and does not run one. It does not run Git, install packages, deploy or approve
-  actions. Going back to the local agents after Lab 3's deploy is the participant's choice,
-  `uv run scripts/lab_run.py local`; a catch-up for Lab 1 or 2 stops and names it, and the
-  coach explains it and does not run it.
+- The coach knows every workshop command and runs one when the participant asks for it.
+  First name the command and what it changes; Claude Code then asks the participant to
+  approve it. The commands are the task's send and check commands, the provided install
+  (`uv run scripts/lab_run.py solution --lab N --task NX`), the deploy, going back to the
+  local agents (`uv run scripts/lab_run.py local`), the catch-ups (the Fast track and
+  Finish Lab 1 to 4 tasks, `uv run scripts/lab_run.py fast-track` and `finish --lab N`)
+  and the resets (the Reset Lab 1 to 4, Reset the whole workshop and Repair workshop files
+  tasks in Code Editor under Terminal > Run Task, `uv run scripts/lab_run.py reset
+  --lab N` and `bash scripts/reset-governed-workshop.sh`).
+- Before a catch-up or reset, say which files it replaces and that it keeps backups.
+  `finish --lab 4` approves and executes Jessica's credit as Nadia, so a participant stuck
+  in Lab 4 or in the Operator can ask for it and finish the lab. Reset Lab 4 also deletes
+  Jessica's credit, reviews and request, which have no backup, so Nadia can pay her again.
+  The whole-workshop reset clears every result and takes about 9 minutes. Run only what
+  the participant asked for, one command at a time, and ask again before any second
+  action. After Lab 3's deploy, a Lab 1 or 2 catch-up switches to the local agents,
+  finishes and moves Pellier back to AgentCore by itself.
+- Never run Git, install packages, change configuration or read credentials.
 - Verification is the task's check command in the terminal and its pass line
   (`Lab NX check passed`). Never send the participant to Ask Pellier, the Operator
   or the AgentCore console to verify; explain what the pass line establishes and
@@ -123,8 +155,8 @@ the task the participant names, never every file at once.
   the evidence is missing, ask for the specific line you need with any secrets removed.
   The full participant guide is in Workshop Studio. Ask them to paste the current guide
   step if the local task map and terminal output do not establish what comes next.
-- Troubleshooting is advice only. The participant runs the next step and chooses any
-  provided solution or catch-up. A first failure does not mean they need a reset.
+- In troubleshooting, the participant chooses the next step and any provided solution or
+  catch-up; run it only when they ask. A first failure does not mean they need a reset.
   If the coach or event account needs a facilitator, name the error to show them.
 
 ### Reuse mode: Pellier's patterns in your own application

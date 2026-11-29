@@ -413,8 +413,10 @@ def test_the_absence_check_waits_for_the_probe_then_passes_on_0_0_1(fresh_db: An
     assert f"Jessica's write key  {allowed_key}" in done.stdout
     rows = [row for row in psql_tables.table_with(done.stdout, "Request")]
     assert rows == [
-        {"Request": "Denied $100.01 request", "Credit rows": "0", "Tool calls that ran": "0"},
-        {"Request": "Jessica's $100.00 credit", "Credit rows": "1", "Tool calls that ran": "1"}]
+        {"Request": "Denied $100.01 request", "Credit rows": "0",
+         "Audit rows that applied it": "0"},
+        {"Request": "Jessica's $100.00 credit", "Credit rows": "1",
+         "Audit rows that applied it": "1"}]
     assert review["idempotency_key"] not in done.stdout
     assert "Lab 4 absence check passed" in done.stdout
 

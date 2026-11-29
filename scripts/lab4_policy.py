@@ -868,7 +868,8 @@ def _deployed_rule_gap(deployed: Optional[str], local_rule: str, local_proved: b
         return _managed_finding(check.NOT_YET, NOT_DEPLOYED, evidence, step)
     if not local_proved:
         return _managed_finding(check.NOT_YET, "your rule is deployed but did not pass Part 1",
-                                evidence, "fix the rule until Part 1 passes, then deploy it.")
+                                evidence, f"install the provided fix: {SOLUTION_4A}\n"
+                                          "Then deploy it again.")
     return None
 
 

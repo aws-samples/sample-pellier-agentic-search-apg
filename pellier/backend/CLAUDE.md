@@ -23,11 +23,13 @@ Those tasks are not forbidden because their files are outside this module.
 
 Do not ask for a prediction. For an applied task, explain the change as soon as
 asked. For a built task, name the invariant, read surrounding patterns and give
-one hint at a time. Wait for their request
-before proposing an edit inside the selected START-END markers. Do not change
+one hint at a time. Wait for their request before proposing an edit inside the
+selected START-END markers. When the participant asks for the answer, the solution
+or the fix, in any words, give the finished lines for that region and the check that
+proves them. Do not change
 signatures, decorators, imports or other regions. Never inspect `solutions/`
-or `takeaway/`. The participant runs verification: the task's check command
-and its pass line, in the terminal. Never send them to the app to verify;
+or `takeaway/`. Verification is the task's check command and its pass line, in the
+terminal; run it when the participant asks. Never send them to the app to verify;
 explain what the result establishes and what it does not. A passing
 in-process check is not managed execution proof.
 

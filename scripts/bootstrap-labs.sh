@@ -460,7 +460,8 @@ cat >> "$GLOBAL_CLAUDE_TMP" << 'CLAUDEEOF'
 - Read the repository `CLAUDE.md` and the nearest nested `CLAUDE.md` before editing.
 - For Labs 1 to 4, including troubleshooting, follow Participant mode in the repository's `CLAUDE.md`.
 - During the labs, do not inspect `solutions/`, `labs/*/solution/` or `takeaway/`.
-- Help the participant interpret the output they share. They run the commands and choose any edit, solution, catch-up, or Operator action. Do not run Git, install packages, change configuration, or restart services for them.
+- For a Build task (1B to 4B), name what the code must keep, then give one hint at a time. When the participant asks for the answer, the solution or the fix, in any words, give the finished lines for their marked region and the command that checks them.
+- Help the participant interpret the output they share. Run a workshop command for them (a send, a check, the provided install, Fast track or Finish Lab N, a deploy or a reset) only when the participant asks, after naming it and what it changes; Claude Code asks them to approve it. Never run Git, install packages, change configuration or read credentials for them.
 - `.claude/skills/*/SKILL.md` contains coding workflows. `skills/*/SKILL.md` contains Pellier runtime prompt overlays; do not treat runtime skills as coding instructions.
 - Read `VOICE.md` before changing shopper-facing copy or model prompts.
 - Never expose or commit credentials, tokens, customer data, or copied `.env` values. Do not copy account IDs, ARNs, or private endpoints into tracked files.

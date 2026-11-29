@@ -540,13 +540,14 @@ def restart_backend(backend: "Backend", run: Callable[..., Any] = subprocess.run
 
 
 def switch_to_local(backend: "Backend", run: Callable[..., Any] = subprocess.run,
-                    repo: pathlib.Path = REPO) -> None:
+                    repo: pathlib.Path = REPO, tell_the_way_back: bool = True) -> None:
     """Put Pellier back on the local agents: write the setting, restart, say where it runs.
 
     Labs 1 and 2 run in process. After Lab 3's deploy the backend answers from AgentCore, so a
     participant who goes back to them chooses this first. A running deploy ends by moving
     Pellier onto AgentCore, so this waits for it instead of racing it. Everything that can stop
     the restart is checked before the setting is written, so a refusal changes nothing.
+    ``tell_the_way_back`` is False for a catch-up, which moves Pellier back by itself.
     """
     busy = deploy_lock.running_message(repo)
     if busy:
@@ -579,8 +580,9 @@ def switch_to_local(backend: "Backend", run: Callable[..., Any] = subprocess.run
     was = "It was already set to them. " if before == IN_PROCESS else ""
     ok(f"Pellier is running on the local agents. {was}Labs 1 and 2 answer in process again; "
        "each send ends Answered by the local agents.")
-    say("To move back to AgentCore afterwards, run:")
-    print(f"    {BACK_TO_AGENTCORE}", flush=True)
+    if tell_the_way_back:
+        say("To move back to AgentCore afterwards, run:")
+        print(f"    {BACK_TO_AGENTCORE}", flush=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1066,7 +1068,7 @@ AFTER_2B_SEND = {
 SEE_MARCO_IN_PELLIER = (
     "See it in Pellier (optional)",
     "Open the Pellier tab \u2192 Ask Pellier \u2192 Marco.",
-    "Find his latest \u201cSent from the terminal\u201d cape question. Turn on Builder view.",
+    "Find his latest \u201cSent from the terminal\u201d cape question.",
     "Under \u201cHow Pellier answered\u201d, find \u201cNot a piece Pellier carries\u201d.",
 )
 
@@ -2026,6 +2028,10 @@ def _run_steps(progress: Progress, steps: Sequence[Step]) -> None:
     progress.end()
 
 
+# A Lab 1 or 2 catch-up that ran after Lab 3's deploy put Pellier back on AgentCore: the
+# participant returns to where they were, not to the page before the deploy.
+NEXT_AFTER_MOVING_BACK = ["Pellier is on AgentCore again. In the guide, go back to the task "
+                          "you were on."]
 NEXT_AFTER_FINISH = {
     1: ['In the guide, open Task 2A and read "Send Marco\'s question".',
         "uv run scripts/lab_run.py send --lab 2 --task 2A"],
@@ -2047,12 +2053,52 @@ def _refuse_while_deploying(lab: int, repo: pathlib.Path) -> None:
             f"{busy} Wait for it to finish, then run this again. Nothing was changed."))
 
 
-def _refuse_on_agentcore(lab: int) -> None:
-    """A local lab's catch-up installed its answers and restarted the backend before its send
-    step found Pellier on AgentCore. Refuse before anything changes instead."""
-    if LAB_RAIL[lab] == IN_PROCESS and _configured_rail() == MANAGED:
-        raise LabRunError(_rail_problem(lab, MANAGED, {}, before=True) + "\nNothing was changed.")
+@contextlib.contextmanager
+def _on_the_local_agents(lab: int, backend: "Backend", run: Callable[..., Any],
+                         repo: pathlib.Path) -> Any:
+    """After Lab 3's deploy, a Lab 1 or 2 catch-up runs on the local agents, then moves back.
 
+    The participant asked for the lab to be finished, not to manage where Pellier runs, so the
+    catch-up switches to the local agents, finishes, and returns Pellier to AgentCore even when
+    a step fails. On the local agents already, it changes nothing. Whether to move back is read
+    from the setting, so a switch that wrote it and then failed to restart is moved back too,
+    and one refused before writing is not.
+    """
+    if LAB_RAIL[lab] != IN_PROCESS or _configured_rail() != MANAGED:
+        yield False
+        return
+    print("Pellier runs on AgentCore. This catch-up runs on the local agents, then moves\n"
+          "Pellier back to AgentCore.", flush=True)
+    failed = True
+    try:
+        switch_to_local(backend, repo=repo, tell_the_way_back=False)
+        yield True
+        failed = False
+    finally:
+        if _configured_rail() != MANAGED:
+            _move_back(run, repo, failed=failed)
+
+
+def _move_back(run: Callable[..., Any], repo: pathlib.Path, *, failed: bool) -> None:
+    """Return Pellier to AgentCore after a catch-up; if that fails, say how.
+
+    After a failed step the step's own error is the one to act on, so a failed move back is
+    printed beside it rather than raised over it.
+    """
+    print("Moving Pellier back to AgentCore", flush=True)
+    try:
+        moved = run(shlex.split(BACK_TO_AGENTCORE), cwd=str(repo)).returncode == 0
+    except OSError as exc:
+        print(f"The move back could not start ({exc}).", flush=True)
+        moved = False
+    if moved:
+        return
+    stranded = ("Pellier stayed on the local agents. To move it back to AgentCore, run:\n"
+                f"  {BACK_TO_AGENTCORE}")
+    if failed:
+        print(stranded, flush=True)
+        return
+    raise LabRunError(f"The lab is finished, but {stranded[0].lower()}{stranded[1:]}")
 
 def finish(lab: int, backend: Backend, token_for: Callable[[str], str] = mint_token,
            run: Callable[..., Any] = relayed, repo: pathlib.Path = REPO,
@@ -2063,33 +2109,34 @@ def finish(lab: int, backend: Backend, token_for: Callable[[str], str] = mint_to
     them as part of a longer run, such as the fast track.
     """
     _refuse_while_deploying(lab, repo)
-    _refuse_on_agentcore(lab)
-    steps = finish_steps(Finish(lab, backend, token_for, run, repo))
-    own = progress is None
-    progress = progress or _numbered(f"Lab {lab} step", steps)
-    _run_steps(progress, steps)
-    if own:
-        progress.finish()
-    ok(f"Lab {lab} is finished: every check above passed")
+    with _on_the_local_agents(lab, backend, run, repo) as moving_back:
+        steps = finish_steps(Finish(lab, backend, token_for, run, repo))
+        own = progress is None
+        progress = progress or _numbered(f"Lab {lab} step", steps)
+        _run_steps(progress, steps)
+        if own:
+            progress.finish()
+        ok(f"Lab {lab} is finished: every check above passed")
     if own and check.says_next():
-        print_next_steps(NEXT_AFTER_FINISH[lab])
+        print_next_steps(NEXT_AFTER_MOVING_BACK if moving_back else NEXT_AFTER_FINISH[lab])
 
 
 def fast_track(backend: Backend, token_for: Callable[[str], str] = mint_token,
                run: Callable[..., Any] = relayed, repo: pathlib.Path = REPO) -> None:
     """Finish the two local labs in order; a failure prevents any later lab from starting."""
     _refuse_while_deploying(1, repo)
-    _refuse_on_agentcore(1)
-    plans = [finish_steps(Finish(lab, backend, token_for, run, repo)) for lab in (1, 2)]
-    progress = _numbered("Fast track step", [step for plan in plans for step in plan])
-    for lab in (1, 2):
-        print(f"Lab {lab}: finish with provided answers and checks", flush=True)
-        finish(lab, backend, token_for, run=run, repo=repo, progress=progress)
-    progress.finish()
-    ok("Fast track complete: all four checks passed. Continue to From local agents to Amazon "
-       "Bedrock AgentCore.")
+    with _on_the_local_agents(1, backend, run, repo) as moving_back:
+        plans = [finish_steps(Finish(lab, backend, token_for, run, repo)) for lab in (1, 2)]
+        progress = _numbered("Fast track step", [step for plan in plans for step in plan])
+        for lab in (1, 2):
+            print(f"Lab {lab}: finish with provided answers and checks", flush=True)
+            finish(lab, backend, token_for, run=run, repo=repo, progress=progress)
+        progress.finish()
+        ok("Fast track complete: all four checks passed." if moving_back else
+           "Fast track complete: all four checks passed. Continue to From local agents to "
+           "Amazon Bedrock AgentCore.")
     if check.says_next():
-        print_next_steps(NEXT_AFTER_FINISH[2])
+        print_next_steps(NEXT_AFTER_MOVING_BACK if moving_back else NEXT_AFTER_FINISH[2])
 
 
 def _a_lab_file_is_missing(action: str, lab: Optional[int]) -> bool:

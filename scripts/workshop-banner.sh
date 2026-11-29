@@ -9,7 +9,7 @@ cd "$REPO_PATH" || exit 0
 cat <<'WELCOME'
 Pellier: Retrieve → Ground → Deploy → Govern
 
-Keep the Workshop Studio guide open beside this editor.
+Keep the Workshop Studio guide in its own window. Cmd+` (Alt+Tab) switches.
 01 Retrieve: Anna       02 Ground: Marco
 03 Deploy: Theo         04 Govern: Jessica and Nadia
 

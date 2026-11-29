@@ -336,12 +336,12 @@ def test_after_the_pass_comes_pellier_then_the_lab_1_row_only_when_1a_passes_too
     monkeypatch.setattr(lab1.check, "terminal_width", lambda: 120)
     complete = lab1.after_pass(REQUESTED, True)
     assert complete[:4] == list(lab1.SEE_IT_IN_PELLIER)
-    assert complete[5] == "What you’ve proved · 1 of 4 labs"
-    assert " ".join(complete[6].split()) == "Lab What you added What you proved"
-    assert " ".join(complete[7].split()) == (
-        "1 · Retrieve Search by meaning and a retry that keeps Anna’s rules "
-        "Anna’s retry kept all three rules.")
-    assert len(complete) == 8
+    assert complete[5] == "What you’ve proved (1 of 4 labs)"
+    words = " ".join(" ".join(complete[6:]).replace("\u2502", " ").split())
+    assert "Lab What you added What you proved" in words
+    for cell in ("1 - Retrieve", "Search by meaning and a retry", "Anna’s retry kept all three"):
+        assert cell in words
+    assert complete[6].startswith("\u250c") and complete[-1].startswith("\u2514")
     assert lab1.after_pass(REQUESTED, False) == list(lab1.SEE_IT_IN_PELLIER)
     monkeypatch.setenv(lab1.check.NO_NEXT_ENV, "1")
     assert lab1.after_pass(REQUESTED, True)[0].startswith("What you\u2019ve proved")
@@ -351,11 +351,11 @@ def test_after_the_pass_comes_pellier_then_the_lab_1_row_only_when_1a_passes_too
 def test_the_lab_1_row_keeps_both_columns_readable(width: int) -> None:
     lines = lab1.completion_row(REQUESTED, width=width)
     assert all(len(line) <= width for line in lines)
-    added = lines[1].index("What you added")
-    proved = lines[1].index("What you proved")
-    assert [word for line in lines[2:] for word in line[added:proved].split()] == (
+    body = lines[lines.index(next(line for line in lines[3:] if line.startswith("├"))) + 1:-1]
+    cells = [[part.strip() for part in line.strip("│").split("│")] for line in body]
+    assert " ".join(row[1] for row in cells).split() == (
         "Search by meaning and a retry that keeps Anna’s rules".split())
-    assert [word for line in lines[2:] for word in line[proved:].split()] == (
+    assert " ".join(row[2] for row in cells).split() == (
         "Anna’s retry kept all three rules.".split())
 
 

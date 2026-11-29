@@ -88,7 +88,7 @@ def _seeded_customer_usernames():
     set_customer_usernames(SEED_CUSTOMER_USERNAMES)
 
 
-class TestReachedAws(AssertionError):
+class ReachedAwsInTest(AssertionError):
     """A test tried to call AWS. Patch the boundary instead."""
 
 
@@ -113,7 +113,7 @@ def _no_aws_network(monkeypatch):
         # A loopback endpoint is a test's own stand-in server, never AWS.
         if urllib.parse.urlsplit(request.url).hostname in ("127.0.0.1", "localhost"):
             return real_send(self, request, *args, **kwargs)
-        raise TestReachedAws(
+        raise ReachedAwsInTest(
             f"test reached AWS through botocore: {request.method} {request.url}"
         )
 
@@ -123,7 +123,7 @@ def _no_aws_network(monkeypatch):
         target = getattr(url, "full_url", url)
         host = urllib.parse.urlsplit(str(target)).hostname or ""
         if host.endswith((".amazonaws.com", ".amazonaws.com.cn")):
-            raise TestReachedAws(f"test reached AWS through urllib: {target}")
+            raise ReachedAwsInTest(f"test reached AWS through urllib: {target}")
         return real_urlopen(url, *args, **kwargs)
 
     monkeypatch.setattr(botocore.httpsession.URLLib3Session, "send", _refuse_boto)

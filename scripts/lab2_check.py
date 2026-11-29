@@ -790,7 +790,7 @@ def marco_cape_request(repo: pathlib.Path = REPO) -> str:
                 and row.get("journey_stage") == "exercise")
 
 
-LAB_2_ROW = ("2 \u00b7 Ground", "Inventory tool backed by Aurora")
+LAB_2_ROW = ("2 - Ground", "Inventory tool backed by Aurora")
 SHIRT_WAREHOUSE = "Brooklyn"
 
 

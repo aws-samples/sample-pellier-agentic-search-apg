@@ -236,7 +236,8 @@ def test_finish_leaves_the_answer_once_and_says_it_was_the_final_one(monkeypatch
     assert screen.getvalue().rstrip().endswith("Pellier: Brooklyn has none.")
 
 
-def test_a_folded_turn_leaves_only_its_fold_line(monkeypatch) -> None:
+def test_a_folded_turn_keeps_the_reply_it_revealed_under_its_fold_line(monkeypatch) -> None:
+    """The steps fold into one line; the reply the participant was reading stays on screen."""
     screen = Terminal()
     monkeypatch.setattr(sys, "stdout", screen)
     clock = Clock()
@@ -244,8 +245,43 @@ def test_a_folded_turn_leaves_only_its_fold_line(monkeypatch) -> None:
     turn.start()
     turn.observe({"type": "content_delta", "delta": "For a slow morning."})
     clock.t += 10
+    assert turn.finish("For a slow morning.", fold_line="FOLD") is True
+    assert screen.getvalue().rstrip().endswith("FOLD\nPellier: For a slow morning.")
+
+
+def test_a_folded_turn_keeps_its_tool_steps_between_the_fold_line_and_the_reply(
+        monkeypatch) -> None:
+    """Owner, 28 Nov: the tool calls a participant watched stay too. The fold line already
+    names the Router's choice, so the Router's own step is the one line that goes."""
+    screen = Terminal()
+    monkeypatch.setattr(sys, "stdout", screen)
+    clock = Clock()
+    turn = _turn(clock, fold=True, stream=screen)
+    turn.start()
+    turn.observe({"type": "step", "id": "route", "status": "done", "label": "Understanding",
+                  "finding": "Sent to the Catalog agent: gift"})
+    turn.observe({"type": "step", "id": "s1", "status": "running", "label": "Searching",
+                  "builder": {"tool": "search_products"}})
+    turn.observe({"type": "step", "id": "s1", "status": "done", "label": "Searching",
+                  "finding": "5 found", "builder": {"tool": "search_products"}})
+    turn.observe({"type": "content_delta", "delta": "For a slow morning."})
+    clock.t += 10
     turn.finish("For a slow morning.", fold_line="FOLD")
-    assert screen.getvalue().rstrip().endswith("FOLD")
+    assert screen.getvalue().rstrip().endswith(
+        "FOLD\nDONE Searching: 5 found\nPellier: For a slow morning.")
+
+
+def test_a_folded_turn_leaves_the_final_reply_when_the_stream_sent_less(monkeypatch) -> None:
+    """The response is the record; a stream cut short never leaves a partial reply behind."""
+    screen = Terminal()
+    monkeypatch.setattr(sys, "stdout", screen)
+    clock = Clock()
+    turn = _turn(clock, fold=True, stream=screen)
+    turn.start()
+    turn.observe({"type": "content_delta", "delta": "For a slow"})
+    clock.t += 10
+    turn.finish("For a slow morning.", fold_line="FOLD")
+    assert screen.getvalue().rstrip().endswith("FOLD\nPellier: For a slow morning.")
 
 
 def test_the_view_runs_only_on_a_terminal_and_the_switch_turns_it_off(monkeypatch) -> None:

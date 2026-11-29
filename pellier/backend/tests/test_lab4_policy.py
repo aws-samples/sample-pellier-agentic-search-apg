@@ -249,12 +249,13 @@ def _judge(**overrides: Any) -> check.Finding:
 
 
 class TestTheManagedVerdict:
-    def test_the_starter_gateway_row_points_to_part_1_not_to_a_deploy(self) -> None:
+    def test_the_starter_gateway_row_points_to_the_provided_fix_not_to_a_wait(self) -> None:
+        """4A is an Apply task: the Next line names the install, as 3A's does (28 Nov, F12)."""
         starter = lab4.render_rule(STARTER)
         finding = _judge(deployed=starter, local_rule=starter, local_proved=False)
-        nexts = " ".join(rule.next_step for rule in finding.rules)
-        assert "deploy finishes" not in nexts
-        assert "Part 1" in nexts
+        nexts = "\n".join(rule.next_step for rule in finding.rules)
+        assert "deploy finishes" not in nexts and "fix the rule" not in nexts.lower()
+        assert f"Install the provided fix: {lab4.SOLUTION_4A}" in nexts.splitlines()
 
     def test_a_cedar_denial_with_no_rows_is_proved_with_the_policy_identity(self) -> None:
         finding = _judge()
