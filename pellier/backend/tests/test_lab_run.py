@@ -1520,6 +1520,18 @@ def test_the_fast_track_counts_both_labs_steps_as_one_run(
 
 
 @pytest.mark.usefixtures("box")
+def test_the_fast_track_next_line_points_past_the_section_it_just_finished(
+    fake: FakeBackend, recovery_repo: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Fast track is offered in "Finish Labs 1 and 2 before deploying", so its Next moves on."""
+    lab_run.fast_track(lab_run.Backend(fake.url), lambda user: f"token-{user}",
+                       run=Commands(), repo=recovery_repo)
+    out = " ".join(capsys.readouterr().out.split())
+    assert 'read "Why move Pellier to AgentCore?"' in out
+    assert "Finish Labs 1 and 2 before deploying" not in out
+
+
+@pytest.mark.usefixtures("box")
 @pytest.mark.parametrize("failure,lab_2_started", [
     (RESTART, False), ("lab1_check.py --task 1B", False),
     ("lab2_check.py --task 2A", True),

@@ -336,7 +336,8 @@ NEXT_AFTER_SEND = {
                    "uv run scripts/lab_run.py solution --lab 1 --task 1A"],
     ("1A", False): ['In the guide, open Task 1A and read "Prove the search ranks by meaning".',
                     "uv run scripts/lab1_check.py --task 1A"],
-    ("2A", True): ['In the guide, open Task 2A and read "Apply the provided fix".',
+    ("2A", True): ['In the guide, open Task 2A, paste the psql block under "Send Marco\'s '
+                   'question", then read "Apply the provided fix".',
                    "uv run scripts/lab_run.py solution --lab 2 --task 2A"],
     ("2A", False): ['In the guide, open Task 2A and read "Ask again and check the warehouse '
                     'record".', "uv run scripts/lab2_check.py --task 2A"],
@@ -1056,8 +1057,8 @@ AFTER_2B_SEND = {
     "corrected": ("The stock step now reads Not a piece Pellier carries.",
                   ['In the guide, open "From local agents to Amazon Bedrock AgentCore".']),
     "starter": ("The stock step calls the cape sold out: the function still returns a row.",
-                ["In the guide, open Task 2B and build the fix for a product Pellier does not "
-                 "carry.", f"{PSQL} labs/02-ground/2B-check-stock.sql"]),
+                ["In the guide, open Task 2B, paste the psql block that compares the vest and "
+                 "the cape, then build the fix.", f"{PSQL} labs/02-ground/2B-check-stock.sql"]),
     "not live": ("The stock step still calls the cape sold out: your saved file is not live "
                  "yet.", ["In the guide, open Task 2B and run your saved file.",
                           f"{PSQL} labs/02-ground/2B-check-stock.sql"]),
@@ -2032,6 +2033,9 @@ def _run_steps(progress: Progress, steps: Sequence[Step]) -> None:
 # participant returns to where they were, not to the page before the deploy.
 NEXT_AFTER_MOVING_BACK = ["Pellier is on AgentCore again. In the guide, go back to the task "
                           "you were on."]
+# Fast track is offered in "Finish Labs 1 and 2 before deploying", so its Next moves past it.
+NEXT_AFTER_FAST_TRACK = ['In the guide, open "From local agents to Amazon Bedrock AgentCore" '
+                         'and read "Why move Pellier to AgentCore?".']
 NEXT_AFTER_FINISH = {
     1: ['In the guide, open Task 2A and read "Send Marco\'s question".',
         "uv run scripts/lab_run.py send --lab 2 --task 2A"],
@@ -2136,7 +2140,7 @@ def fast_track(backend: Backend, token_for: Callable[[str], str] = mint_token,
            "Fast track complete: all four checks passed. Continue to From local agents to "
            "Amazon Bedrock AgentCore.")
     if check.says_next():
-        print_next_steps(NEXT_AFTER_MOVING_BACK if moving_back else NEXT_AFTER_FINISH[2])
+        print_next_steps(NEXT_AFTER_MOVING_BACK if moving_back else NEXT_AFTER_FAST_TRACK)
 
 
 def _a_lab_file_is_missing(action: str, lab: Optional[int]) -> bool:

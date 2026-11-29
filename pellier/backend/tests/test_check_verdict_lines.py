@@ -101,7 +101,8 @@ def test_every_next_names_the_guide_step_before_the_command() -> None:
     for steps in [*check.NEXT_AFTER_PASS.values(), *lab_run.NEXT_AFTER_SEND.values(),
                   *(steps for _told, steps in lab_run.AFTER_2B_SEND.values()),
                   *lab_run.NEXT_AFTER_LAB_SEND.values(), *lab_run.NEXT_AFTER_TASK.values(),
-                  *lab_run.NEXT_AFTER_SOLUTION.values(), *lab_run.NEXT_AFTER_FINISH.values()]:
+                  *lab_run.NEXT_AFTER_SOLUTION.values(), *lab_run.NEXT_AFTER_FINISH.values(),
+                  lab_run.NEXT_AFTER_FAST_TRACK]:
         assert steps[0].startswith("In the guide, open "), steps
         assert all(not step.startswith("In the guide") for step in steps[1:])
 
@@ -117,6 +118,7 @@ def test_every_command_a_next_line_names_exists() -> None:
     lines += [line for steps in lab_run.NEXT_AFTER_TASK.values() for line in steps]
     lines += [line for steps in lab_run.NEXT_AFTER_SOLUTION.values() for line in steps]
     lines += [line for steps in lab_run.NEXT_AFTER_FINISH.values() for line in steps]
+    lines += lab_run.NEXT_AFTER_FAST_TRACK
     lines += [line for path in SQL_FILES for line in path.read_text().splitlines()
               if line.lstrip().startswith(r"\echo '") and ("uv run" in line or "Next:" in line)]
     named = _commands(lines)

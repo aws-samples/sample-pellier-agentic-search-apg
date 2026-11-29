@@ -627,3 +627,21 @@ def test_the_lambda_column_names_what_the_check_ran() -> None:
     Data API; they never call the live Gateway, so the column must not say they did."""
     for name in ("lab3_row_ownership_check", "lab4_credit"):
         assert importlib.import_module(name).COLUMNS["Gateway"] == "Gateway Lambda code (Data API)"
+
+
+def test_marcos_first_send_points_at_the_warehouse_rows_before_the_install() -> None:
+    """Task 2A's guide reads the shirt's warehouse rows between the send and the install, so the
+    Next line names that step first (owner, 29 Nov fresh-event walk)."""
+    lab_run = importlib.import_module("lab_run")
+    sentence, *commands = lab_run.NEXT_AFTER_SEND[("2A", True)]
+    assert "psql block" in sentence and "Send Marco's question" in sentence
+    assert sentence.index("psql block") < sentence.index("Apply the provided fix")
+    assert commands == ["uv run scripts/lab_run.py solution --lab 2 --task 2A"]
+
+
+def test_the_cape_send_before_the_fix_points_at_the_vest_and_cape_rows_first() -> None:
+    """Task 2B's guide compares the vest and the cape in psql before the build (29 Nov walk)."""
+    lab_run = importlib.import_module("lab_run")
+    sentence, *commands = lab_run.AFTER_2B_SEND["starter"][1]
+    assert "psql block" in sentence and sentence.index("psql block") < sentence.index("build")
+    assert commands == [f"{lab_run.PSQL} labs/02-ground/2B-check-stock.sql"]
