@@ -179,3 +179,23 @@ def test_source_control_ui_stays_hidden(environment: str) -> None:
     """Defence in depth beside the .git removal, not a substitute for it."""
     user_block = _settings_blocks(environment)[0]
     assert user_block.get("git.enabled") is False
+
+
+
+def test_ci_runs_on_a_pinned_ubuntu_image() -> None:
+    """The push and pull-request workflows run on exactly ubuntu-24.04.
+
+    `ubuntu-latest` moved to Ubuntu 26.04, where Playwright 1.59.1 has no Chromium build, so the
+    e2e job failed on a change that touched no browser code. A new image needs a green run first.
+    """
+    workflows = REPO / ".github" / "workflows"
+    found = {
+        name: [
+            value.strip("\"'")
+            for value in re.findall(r"runs-on:\s*(\S+)", (workflows / name).read_text("utf-8"))
+        ]
+        for name in ("e2e.yml", "quality.yml")
+    }
+    assert all(found.values()), f"a workflow names no runner: {found}"
+    runners = [value for values in found.values() for value in values]
+    assert all(value == "ubuntu-24.04" for value in runners), f"expected ubuntu-24.04: {found}"

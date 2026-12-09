@@ -20,7 +20,7 @@ concurrency:
 jobs:
   e2e:
     name: Production-build participant smoke
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     permissions:
@@ -91,6 +91,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: participant-smoke-report-ubuntu-latest
+          name: participant-smoke-report-ubuntu-24.04
           path: pellier/frontend/playwright-report
           if-no-files-found: ignore

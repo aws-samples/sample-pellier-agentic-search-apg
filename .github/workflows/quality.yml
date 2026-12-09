@@ -20,7 +20,7 @@ permissions:
 jobs:
   backend:
     name: Backend tests and shell validation
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     # tests/conftest.py pins hermetic settings, so the suite does not need DB
     # credentials. AWS_REGION stays set because some modules read it at import
@@ -53,7 +53,7 @@ jobs:
 
   frontend:
     name: Frontend tests, build, and dependency audit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     steps:
