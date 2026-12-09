@@ -42,10 +42,9 @@ REGION = os.environ.get("AWS_DEFAULT_REGION") or os.environ.get("AWS_REGION") or
 MODELS = [
     {
         "name": "Claude Opus",
-        # Opus 4.5/4.6/4.7/4.8 are deprecated in favor of a single Opus 5
-        # generation, so the editorial tier probes just that global profile.
+        # The editorial tier probes the one global Opus 5.5 profile.
         "model_id_variants": [
-            "global.anthropic.claude-opus-5",
+            "global.anthropic.claude-opus-5-5",
         ],
         # Editorial specialists (Style Advisor, Curator, Experience Guide).
         # NOT hard-required: if Opus is denied but a Sonnet fallback
@@ -54,37 +53,52 @@ MODELS = [
         "required": False,
         "role": "editorial",  # consumed by the fallback logic in main()
         "access_hint": (
-            "Enable Claude Opus 5 in Bedrock model access."
+            "Enable Claude Opus 5.5 in Bedrock model access."
         ),
         "body": {
             "anthropic_version": "bedrock-2023-05-31",
             "max_tokens": 16,
             "messages": [{"role": "user", "content": "Say hi."}],
-            # Opus 5 thinks by default; a 16-token probe budget must not be
-            # spent on reasoning instead of the reply.
-            "thinking": {"type": "disabled"},
+            # No "thinking" field: Opus 5.5 rejects "disabled". The probe
+            # proves access, so a reply cut off at 16 tokens still passes.
         },
     },
     {
         "name": "Claude Sonnet",
         "model_id_variants": [
-            "global.anthropic.claude-sonnet-5",
+            "global.anthropic.claude-sonnet-5-5",
         ],
         # Hard-required: routing, reporting specialists, structured extraction,
         # the AgentCore Runtime, AND the Claude Code CLI lane all pin this
-        # global Sonnet 5 profile.
+        # global Sonnet 5.5 profile.
         "required": True,
         "role": "sonnet",
         "access_hint": (
-            "Enable Claude Sonnet 5 in Bedrock model access."
+            "Enable Claude Sonnet 5.5 in Bedrock model access."
         ),
         "body": {
             "anthropic_version": "bedrock-2023-05-31",
             "max_tokens": 16,
             "messages": [{"role": "user", "content": "Say hi."}],
-            # Sonnet 5 thinks by default; a 16-token probe budget must not be
-            # spent on reasoning instead of the reply.
-            "thinking": {"type": "disabled"},
+            # No "thinking" field: Sonnet 5.5 rejects "disabled". The probe
+            # proves access, so a reply cut off at 16 tokens still passes.
+        },
+    },
+    {
+        "name": "Claude Haiku",
+        "model_id_variants": [
+            "global.anthropic.claude-haiku-5-5",
+        ],
+        # Not required by the app: the Claude Code CLI pins its haiku alias to
+        # this profile for background calls, so the log shows whether it works.
+        "required": False,
+        "access_hint": (
+            "Enable Claude Haiku 5.5 in Bedrock model access."
+        ),
+        "body": {
+            "anthropic_version": "bedrock-2023-05-31",
+            "max_tokens": 16,
+            "messages": [{"role": "user", "content": "Say hi."}],
         },
     },
     {

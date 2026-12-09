@@ -35,7 +35,7 @@ LABS_BOOTSTRAP = REPO / "scripts" / "bootstrap-labs.sh"
 
 # The Claude Code lane's model: the same global Sonnet profile the app pins as
 # config.BEDROCK_SONNET_MODEL.
-EXPLICIT_SONNET_PROFILE = "global.anthropic.claude-sonnet-5"
+EXPLICIT_SONNET_PROFILE = "global.anthropic.claude-sonnet-5-5"
 
 
 @pytest.fixture(scope="module")

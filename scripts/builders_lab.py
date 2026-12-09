@@ -148,9 +148,9 @@ def readiness(args: argparse.Namespace) -> int:
         and bool(result["claudeCode"]["version"])
         and result["claudeCode"]["bedrockMode"] == "1"
         # Pinned global profile — bootstrap sets ANTHROPIC_MODEL to the
-        # explicit Sonnet 5 profile rather than the floating `sonnet`
+        # explicit Sonnet 5.5 profile rather than the floating `sonnet`
         # alias, so this checks the participant path actually got that pin.
-        and result["claudeCode"]["model"] == "global.anthropic.claude-sonnet-5"
+        and result["claudeCode"]["model"] == "global.anthropic.claude-sonnet-5-5"
         and set(result["exercise"].values()) == {"exercise"}
     )
     if not ready:

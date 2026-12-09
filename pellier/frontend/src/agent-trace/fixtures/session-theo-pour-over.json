@@ -68,7 +68,7 @@
       ],
       "meta": {
         "agent": "Style Advisor",
-        "model": "Claude Opus 5",
+        "model": "Claude Opus 5.5",
         "skill": "the-makers-shelf",
         "latencyMs": 1380
       }

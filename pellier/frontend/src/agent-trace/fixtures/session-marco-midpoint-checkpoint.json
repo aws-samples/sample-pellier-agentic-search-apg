@@ -52,7 +52,7 @@
       ],
       "meta": {
         "agent": "Stock Keeper",
-        "model": "Claude Sonnet 5",
+        "model": "Claude Sonnet 5.5",
         "latencyMs": 1380
       }
     }

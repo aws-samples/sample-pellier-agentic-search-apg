@@ -63,31 +63,30 @@ class Settings(BaseSettings):
     #
     # Per-agent model selection is an architectural decision, not a knob:
     #
-    #   Claude Opus 5   — editorial specialists (Style Advisor, Curator,
-    #                  Experience Guide). Needs voice + personality.
-    #   Claude Sonnet 5 — routing, structured extraction, and reporting
-    #                  specialists (Value Analyst, Stock Keeper).
+    #   Claude Opus 5.5   — editorial specialists (Style Advisor, Curator,
+    #                       Experience Guide). Needs voice + personality.
+    #   Claude Sonnet 5.5 — routing, structured extraction, and reporting
+    #                       specialists (Value Analyst, Stock Keeper).
     #
-    # Opus 4.5-4.8 and Sonnet 4.5/4.6 are deprecated; both editorial and
-    # routing tiers now default to the Opus 5 / Sonnet 5 generation.
+    # Both models think by default and neither accepts thinking "disabled".
     #
     # Model IDs follow Bedrock global cross-region inference profile naming.
     # Editorial agents (Style Advisor, Curator, Experience Guide) read
     # BEDROCK_OPUS_MODEL. It is intentionally env-OVERRIDABLE: the model-access
     # preflight (scripts/check_model_access.py, run in bootstrap) probes
-    # Opus 5, and if it is NOT reachable, writes
-    #   BEDROCK_OPUS_MODEL=global.anthropic.claude-sonnet-5
-    # into .env so editorial agents fall back to Sonnet 5 cleanly — no code
+    # Opus 5.5, and if it is NOT reachable, writes
+    #   BEDROCK_OPUS_MODEL=global.anthropic.claude-sonnet-5-5
+    # into .env so editorial agents fall back to Sonnet 5.5 cleanly — no code
     # path change, no per-request retry. BEDROCK_SONNET_MODEL is the canonical
-    # fallback target (real Sonnet 5, not an Opus alias).
-    BEDROCK_OPUS_MODEL: str = "global.anthropic.claude-opus-5"
-    BEDROCK_SONNET_MODEL: str = "global.anthropic.claude-sonnet-5"
-    BEDROCK_ROUTER_MODEL: str = "global.anthropic.claude-sonnet-5"
-    BEDROCK_REPORTING_MODEL: str = "global.anthropic.claude-sonnet-5"
+    # fallback target (real Sonnet 5.5, not an Opus alias).
+    BEDROCK_OPUS_MODEL: str = "global.anthropic.claude-opus-5-5"
+    BEDROCK_SONNET_MODEL: str = "global.anthropic.claude-sonnet-5-5"
+    BEDROCK_ROUTER_MODEL: str = "global.anthropic.claude-sonnet-5-5"
+    BEDROCK_REPORTING_MODEL: str = "global.anthropic.claude-sonnet-5-5"
 
     # Legacy alias — kept for tests + scripts that still reference it.
     # Prefer the role-specific Opus/Sonnet settings in agent factories.
-    BEDROCK_CHAT_MODEL: str = "global.anthropic.claude-opus-5"
+    BEDROCK_CHAT_MODEL: str = "global.anthropic.claude-opus-5-5"
 
     # max_tokens is a safety ceiling, not a target — billing and latency track
     # tokens actually generated, so a higher cap costs nothing unless a reply
@@ -95,16 +94,17 @@ class Settings(BaseSettings):
     # for 2-4 sentences; these values just guard against a runaway response and
     # must clear the longest expected reply so it never truncates mid-sentence.
     #
-    # Opus 5 / Sonnet 5 think by default and max_tokens caps thinking + the
+    # Opus 5.5 / Sonnet 5.5 think by default and max_tokens caps thinking + the
     # answer together. AGENT_MAX_TOKENS_OPUS, AGENT_MAX_TOKENS_SONNET, and
     # ROUTER_MAX_TOKENS_SONNET all feed tool-using Strands Agents (the five
     # specialists plus the Pattern I orchestrator) that keep thinking on, so
     # they're set to 16000 to leave room for both. SKILL_ROUTER_MAX_TOKENS_SONNET
-    # feeds the tool-free skill router, which explicitly disables thinking
-    # (skills/router.py) and so keeps its original, tighter budget.
+    # feeds the tool-free skill router, which turns thinking off with
+    # "between_tools" (skills/router.py) and so keeps its original, tighter
+    # budget.
     AGENT_MAX_TOKENS_OPUS: int = 16000      # editorial agents (Style, Experience, Curator)
     AGENT_MAX_TOKENS_SONNET: int = 16000    # Stock Keeper + Value Analyst (richer reveals)
-    SKILL_ROUTER_MAX_TOKENS_SONNET: int = 640  # five-skill audit JSON (thinking disabled)
+    SKILL_ROUTER_MAX_TOKENS_SONNET: int = 640  # five-skill audit JSON (thinking off)
     ROUTER_MAX_TOKENS_SONNET: int = 16000   # tool route plus concise final handoff
     
     # ========================================

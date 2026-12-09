@@ -24,8 +24,8 @@ PostgreSQL retrieval, live inventory, and recorded tool calls.
 
 This `main` branch holds the 60-minute Builders' Session: the same workshop in
 a compressed, earlier edition. It keeps two of the four labs (hybrid retrieval
-and the grounded agent), an earlier model generation (Claude Opus 5 and
-Claude Sonnet 5) and the Pellier Labs workbench instead of the Operator. Use it
+and the grounded agent), runs them on Claude Opus 5.5 and Claude Sonnet 5.5,
+and keeps the Pellier Labs workbench instead of the Operator. Use it
 for the one-hour session; use `governed` for the current application and the
 full workshop.
 
@@ -73,7 +73,7 @@ flowchart LR
     api <--> memory["AgentCore Memory"]
     api --> dispatcher["Deterministic dispatcher"]
     dispatcher --> specialist["One of five Strands specialists"]
-    specialist <--> bedrock["Amazon Bedrock<br/>Claude Opus 5, Claude Sonnet 5"]
+    specialist <--> bedrock["Amazon Bedrock<br/>Claude Opus 5.5, Claude Sonnet 5.5"]
     specialist --> tools["Granted tools"]
     tools --> aurora[("Aurora PostgreSQL<br/>pgvector<br/>full-text search<br/>inventory<br/>tool_audit")]
 ```
@@ -81,8 +81,8 @@ flowchart LR
 - **Dispatcher.** `pellier/backend/services/intent_router.py` picks one
   specialist per request by keyword, with no model call.
 - **Specialists.** The five are Strands agents in `pellier/backend/agents/`. Style
-  Advisor, Curator, and Experience Guide default to Claude Opus 5; Stock Keeper
-  and Value Analyst default to Claude Sonnet 5 (`pellier/backend/config.py`).
+  Advisor, Curator, and Experience Guide default to Claude Opus 5.5; Stock Keeper
+  and Value Analyst default to Claude Sonnet 5.5 (`pellier/backend/config.py`).
 - **Tools.** `pellier/backend/services/agent_tools.py` declares 15 `@tool`
   functions; each specialist receives an explicit list of them.
 - **Retrieval.** `pellier/backend/services/hybrid_search.py` fuses pgvector and
@@ -92,7 +92,7 @@ flowchart LR
   and shopper preferences in AgentCore Memory; orders and returns stay in Aurora.
 - **Evidence.** `pellier/backend/services/tool_audit_writer.py` records each
   tool call that runs, with arguments, result, and latency, in `pellier.tool_audit`.
-- **Skills.** A Claude Sonnet 5 router (`pellier/backend/skills/router.py`) adds
+- **Skills.** A Claude Sonnet 5.5 router (`pellier/backend/skills/router.py`) adds
   the relevant Markdown skills from `skills/` to the specialist's prompt.
 
 ## Run it

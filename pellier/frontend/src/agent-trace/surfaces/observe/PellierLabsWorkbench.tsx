@@ -1055,8 +1055,8 @@ export default function PellierLabsWorkbench() {
                       {responseMode === 'balanced'
                         ? 'Opus for editorial specialists; Sonnet for reporting.'
                         : responseMode === 'editorial'
-                          ? 'Claude Opus 5 composes the specialist response.'
-                          : 'Claude Sonnet 5 composes the specialist response.'}
+                          ? 'Claude Opus 5.5 composes the specialist response.'
+                          : 'Claude Sonnet 5.5 composes the specialist response.'}
                     </p>
                   </fieldset>
 

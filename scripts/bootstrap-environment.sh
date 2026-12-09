@@ -161,9 +161,9 @@ if [ "$_node20_ok" = true ]; then
         # participant .bashrc by bootstrap-labs), so there is NO per-participant
         # login — the same ambient-credential model the rest of the lab uses.
         # The latest release, not a pin: each box installs the current Claude
-        # Code. The model it calls stays pinned by ANTHROPIC_MODEL in the
-        # participant .bashrc, and the log line below records the version each
-        # box got.
+        # Code. The models it may call stay pinned in the participant .bashrc
+        # (ANTHROPIC_MODEL and the opus, sonnet and haiku aliases), and the log
+        # line below records the version each box got.
         log "Installing the latest Claude Code CLI globally for Lab 2..."
         if npm install -g "@anthropic-ai/claude-code@latest" >/dev/null 2>&1; then
             # Same /usr/bin symlink defense as tsc above: the CLI runs as the
@@ -967,7 +967,7 @@ if [ ! -z "${STAGE2_SCRIPT_URL}" ]; then
         export AWS_REGION='$AWS_REGION' && \
         export BEDROCK_EMBEDDING_MODEL='${BEDROCK_EMBEDDING_MODEL:-us.cohere.embed-v4:0}' && \
         export BEDROCK_RERANK_MODEL='${BEDROCK_RERANK_MODEL:-cohere.rerank-v3-5:0}' && \
-        export BEDROCK_CHAT_MODEL='${BEDROCK_CHAT_MODEL:-global.anthropic.claude-opus-5}' && \
+        export BEDROCK_CHAT_MODEL='${BEDROCK_CHAT_MODEL:-global.anthropic.claude-opus-5-5}' && \
         export ASSETS_BUCKET_NAME='${ASSETS_BUCKET_NAME:-}' && \
         export ASSETS_BUCKET_PREFIX='${ASSETS_BUCKET_PREFIX:-}' && \
         nohup /tmp/bootstrap-labs.sh > /var/log/bootstrap-labs.log 2>&1 &"
