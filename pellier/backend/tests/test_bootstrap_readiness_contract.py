@@ -82,6 +82,50 @@ def test_claude_code_pins_global_sonnet_5_profile() -> None:
     assert "CLAUDE_CODE_MODEL" not in source
 
 
+def _claude_settings_merge_program() -> str:
+    source = BUILDERS_BOOTSTRAP.read_text(encoding="utf-8")
+    start = source.index("<<'CLAUDE_SETTINGS_PY'\n") + len("<<'CLAUDE_SETTINGS_PY'\n")
+    return source[start : source.index("\nCLAUDE_SETTINGS_PY\n", start)]
+
+
+@pytest.mark.parametrize(
+    ("existing", "expected"),
+    [
+        (None, {"permissions": {"defaultMode": "default"}}),
+        (
+            '{"theme": "dark", "permissions": {"defaultMode": "auto", "allow": ["Read"]}}',
+            {"theme": "dark", "permissions": {"defaultMode": "default", "allow": ["Read"]}},
+        ),
+        ("{not json", {"permissions": {"defaultMode": "default"}}),
+        ('["auto"]', {"permissions": {"defaultMode": "default"}}),
+        (
+            '{"theme": "dark", "permissions": "auto"}',
+            {"theme": "dark", "permissions": {"defaultMode": "default"}},
+        ),
+    ],
+    ids=["no-file", "keeps-cli-settings", "unreadable", "not-an-object", "bad-permissions"],
+)
+def test_claude_code_asks_before_each_edit(
+    tmp_path: Path, existing: str | None, expected: dict
+) -> None:
+    """Lab 2 has the participant approve Claude's edit, so the CLI must ask first.
+
+    Recent CLIs default to auto mode, which runs edits without asking. Bootstrap
+    sets the participant's default mode back to ``default`` (shown as "manual
+    mode on"), keeps whatever else the CLI has written to the file, and replaces
+    a file it cannot read instead of stopping the bootstrap.
+    """
+    settings = tmp_path / "settings.json"
+    if existing is not None:
+        settings.write_text(existing, encoding="utf-8")
+
+    subprocess.run(
+        [sys.executable, "-c", _claude_settings_merge_program(), str(settings)], check=True
+    )
+
+    assert json.loads(settings.read_text(encoding="utf-8")) == expected
+
+
 def test_explorer_shows_only_the_participant_path() -> None:
     """The Code Editor tree must greet participants with pellier/backend,
     README.md, and CLAUDE.md. Everything else stays on disk for the terminal
@@ -166,7 +210,7 @@ esac
     if claude_ready:
         _write_executable(
             fake_bin / "claude",
-            "#!/bin/bash\nprintf '2.1.233 (Claude Code)\\n'\n",
+            "#!/bin/bash\nprintf '2.1.337 (Claude Code)\\n'\n",
         )
     else:
         _write_executable(fake_bin / "claude", "#!/bin/bash\nexit 127\n")

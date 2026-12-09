@@ -183,7 +183,7 @@ def test_readiness_requires_database_claude_and_starter_state(
         lambda *_args, **_kwargs: subprocess.CompletedProcess(
             ["claude", "--version"],
             0,
-            stdout="2.1.233 (Claude Code)\n",
+            stdout="2.1.337 (Claude Code)\n",
             stderr="",
         ),
     )

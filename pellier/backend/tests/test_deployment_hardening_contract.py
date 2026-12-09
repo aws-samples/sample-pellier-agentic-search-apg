@@ -33,10 +33,8 @@ REPO = Path(__file__).resolve().parents[3]
 ENVIRONMENT_BOOTSTRAP = REPO / "scripts" / "bootstrap-environment.sh"
 LABS_BOOTSTRAP = REPO / "scripts" / "bootstrap-labs.sh"
 
-# Chosen for the release contract and tested against Bedrock mode, the explicit
-# Sonnet 5 profile id, a no-auth-prompt start, and the sibling workshop's
-# preflight flag set. Bump only as a deliberate release action.
-PINNED_CLAUDE_CODE_VERSION = "2.1.233"
+# The Claude Code lane's model: the same global Sonnet profile the app pins as
+# config.BEDROCK_SONNET_MODEL.
 EXPLICIT_SONNET_PROFILE = "global.anthropic.claude-sonnet-5"
 
 
@@ -102,19 +100,18 @@ def test_workspace_detachment_is_logged(labs: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_claude_code_cli_version_is_pinned(environment: str) -> None:
-    assert (
-        f'CLAUDE_CODE_VERSION="${{CLAUDE_CODE_VERSION:-{PINNED_CLAUDE_CODE_VERSION}}}"'
-        in environment
-    )
-
-
-def test_claude_code_install_uses_the_pin(environment: str) -> None:
-    """An unpinned `npm install -g` would silently float past the pin."""
-    assert 'npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"' in environment
+def test_claude_code_installs_the_latest_release(environment: str) -> None:
+    """The CLI tracks each release; the models it may call are pinned instead."""
+    assert '"@anthropic-ai/claude-code@latest"' in environment
+    assert "CLAUDE_CODE_VERSION" not in environment
     assert not re.search(
-        r"npm install -g @anthropic-ai/claude-code(?!@)", environment
-    ), "an unpinned Claude Code install remains"
+        r"npm install -g \S*@anthropic-ai/claude-code(?!@latest)", environment
+    ), "a second Claude Code install remains"
+
+
+def test_claude_code_logs_the_version_each_box_got(environment: str) -> None:
+    """A floating install is only reviewable if the box records what it got."""
+    assert "Claude Code CLI installed: $(claude --version)" in environment
 
 
 def test_no_phantom_claude_code_model_variable(environment: str, labs: str) -> None:

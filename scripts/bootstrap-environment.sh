@@ -17,7 +17,6 @@ CFN_WAIT_HANDLE="${CFN_WAIT_HANDLE:-}"
 STAGE2_SCRIPT_URL="${STAGE2_SCRIPT_URL:-}"
 ASSETS_BUCKET_NAME="${ASSETS_BUCKET_NAME:-}"
 ASSETS_BUCKET_PREFIX="${ASSETS_BUCKET_PREFIX:-}"
-CLAUDE_CODE_VERSION="${CLAUDE_CODE_VERSION:-2.1.233}"
 AGENTCORE_CLI_VERSION="${AGENTCORE_CLI_VERSION:-0.29.0}"
 
 # Colors
@@ -161,10 +160,12 @@ if [ "$_node20_ok" = true ]; then
         # role (CLAUDE_CODE_USE_BEDROCK=1 + ANTHROPIC_MODEL are exported in the
         # participant .bashrc by bootstrap-labs), so there is NO per-participant
         # login — the same ambient-credential model the rest of the lab uses.
-        # Pin the event-rehearsed release. Updating this version is a deliberate
-        # release action followed by a provisioned-environment rehearsal.
-        log "Installing Claude Code CLI ${CLAUDE_CODE_VERSION} globally for Lab 2..."
-        if npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" >/dev/null 2>&1; then
+        # The latest release, not a pin: each box installs the current Claude
+        # Code. The model it calls stays pinned by ANTHROPIC_MODEL in the
+        # participant .bashrc, and the log line below records the version each
+        # box got.
+        log "Installing the latest Claude Code CLI globally for Lab 2..."
+        if npm install -g "@anthropic-ai/claude-code@latest" >/dev/null 2>&1; then
             # Same /usr/bin symlink defense as tsc above: the CLI runs as the
             # PARTICIPANT user, whose PATH may not include npm's global prefix.
             _claude_bin="$(command -v claude 2>/dev/null || true)"
@@ -177,7 +178,7 @@ if [ "$_node20_ok" = true ]; then
             fi
             log "✅ Claude Code CLI installed: $(claude --version) ($(command -v claude))"
         else
-            error "Claude Code CLI ${CLAUDE_CODE_VERSION} install failed"
+            error "Claude Code CLI install failed"
         fi
 
         log "Installing AgentCore CLI ${AGENTCORE_CLI_VERSION} globally..."

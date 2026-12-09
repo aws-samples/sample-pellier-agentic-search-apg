@@ -855,6 +855,35 @@ chmod 644 "$BASHRC"
 
 log "✅ Bash environment configured (.bashrc updated with psql support)"
 
+# Lab 2 has the participant review and approve Claude Code's edit. Recent CLI
+# releases start in auto mode, which runs edits without asking, so set the
+# participant's default back to manual approval. Merge, because the CLI keeps
+# its own settings (the theme) in the same file.
+CLAUDE_SETTINGS="/home/$CODE_EDITOR_USER/.claude/settings.json"
+install -d -o "$CODE_EDITOR_USER" -g "$CODE_EDITOR_USER" -m 700 "$(dirname "$CLAUDE_SETTINGS")"
+python3 -c "$(cat <<'CLAUDE_SETTINGS_PY'
+import json
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+try:
+    settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+except ValueError as exc:
+    print(f"Replacing unreadable {path}: {exc}", file=sys.stderr)
+    settings = {}
+if not isinstance(settings, dict):
+    print(f"Replacing {path}: it does not hold a JSON object", file=sys.stderr)
+    settings = {}
+if not isinstance(settings.get("permissions"), dict):
+    settings["permissions"] = {}
+settings["permissions"]["defaultMode"] = "default"
+path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+CLAUDE_SETTINGS_PY
+)" "$CLAUDE_SETTINGS"
+chown "$CODE_EDITOR_USER:$CODE_EDITOR_USER" "$CLAUDE_SETTINGS"
+log "✅ Claude Code asks before each edit (permissions.defaultMode=default)"
+
 # ============================================================================
 # STEP 13: FINAL VERIFICATION
 # ============================================================================
