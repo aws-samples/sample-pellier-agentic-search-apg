@@ -829,9 +829,8 @@ def test_second_phase_attaches_the_baseline_cedar_set(tmp_path: Path) -> None:
 
     assert [policy["name"] for policy in policies] == [p["name"] for p in expected]
     assert all(policy["enforcementMode"] == "ACTIVE" for policy in policies)
-    assert all(
-        policy["validationMode"] == "FAIL_ON_ANY_FINDINGS" for policy in policies[:-2]
-    )
+    lenient = [p["name"] for p in policies[:-2] if p["validationMode"] != "FAIL_ON_ANY_FINDINGS"]
+    assert lenient == ["baseline_permit_workshop_tools"]
     assert policies[-2] == output
     assert output["statement"].startswith("suppressOutput")
     assert output["validationMode"] == "IGNORE_ALL_FINDINGS"

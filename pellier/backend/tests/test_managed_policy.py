@@ -81,10 +81,8 @@ def test_renderer_owns_baseline_cedar_and_enforce_attachment() -> None:
 
     assert policies, "the renderer must emit a baseline"
     assert all(policy["enforcementMode"] == "ACTIVE" for policy in policies)
-    assert all(
-        policy["validationMode"] == "FAIL_ON_ANY_FINDINGS"
-        for policy in policies
-    )
+    lenient = [p["name"] for p in policies if p["validationMode"] != "FAIL_ON_ANY_FINDINGS"]
+    assert lenient == ["baseline_permit_workshop_tools"]
     statements = "\n".join(policy["statement"] for policy in policies)
     assert renderer.GIVE_STORE_CREDIT_ACTION in statements
     assert 'resource == AgentCore::Gateway::"arn:aws:bedrock-agentcore:us-east-1:000000000000:gateway/test-gw"' in statements

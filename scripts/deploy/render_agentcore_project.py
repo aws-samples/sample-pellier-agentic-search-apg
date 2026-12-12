@@ -433,7 +433,12 @@ def baseline_policies(*, gateway_arn: str) -> list[dict[str, Any]]:
        catalog reads that expose no customer data (``SHOPPER_SAFE_TOOLS``).
        Never a wildcard: a wildcard hands every future published tool a permit
        the moment it appears. Any authenticated ``AgentCore::OAuthUser`` may
-       call these.
+       call these. It is the one baseline policy created with
+       ``IGNORE_ALL_FINDINGS``: semantic validation reports that breadth, which
+       is the permit's purpose, as Overly Permissive and rejects it (measured on
+       a live engine, 12 December 2026). Schema checks still run on it, and the
+       exact allow-list is held by ``tests/test_fresh_policy_set.py``. Every
+       other policy here keeps ``FAIL_ON_ANY_FINDINGS``.
 
     2. ``get_orders_owner_only`` and, once Lab 3A publishes it,
        ``get_tickets_owner_only`` are the two customer-scoped reads, each
@@ -490,7 +495,7 @@ def baseline_policies(*, gateway_arn: str) -> list[dict[str, Any]]:
             "statement": (
                 f"permit (\n  {OAUTH_PRINCIPAL},\n  action in [\n{action_list}\n  ],\n  {gateway}\n);"
             ),
-            "validationMode": "FAIL_ON_ANY_FINDINGS",
+            "validationMode": "IGNORE_ALL_FINDINGS",
             "enforcementMode": "ACTIVE",
         },
     ]

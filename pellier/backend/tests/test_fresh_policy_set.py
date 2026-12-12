@@ -289,10 +289,21 @@ def test_give_store_credit_is_published_for_staff_and_unreachable_by_a_shopper()
     assert "amount_cents" not in statement
 
 
-def test_every_policy_is_active_and_validated_strictly() -> None:
+def test_every_policy_is_active_and_only_the_catalog_permit_skips_findings() -> None:
+    """Semantic validation reports the catalog permit's intended breadth, so only it skips findings.
+
+    Measured on a live policy engine on 12 December 2026: under ``FAIL_ON_ANY_FINDINGS`` the
+    service rejects ``baseline_permit_workshop_tools`` as Overly Permissive ("will allow every
+    request for the specified principal, action and resource combination"), which is what the
+    permit is for: any signed-in caller may read the catalog. Under ``IGNORE_ALL_FINDINGS`` the
+    schema checks still run and the same statement is ACTIVE. Every other baseline policy keeps
+    strict validation, and the exact-allow-list test below is the catalog permit's own gate.
+    """
     for policy in _policies():
         assert policy["enforcementMode"] == "ACTIVE", policy["name"]
-        assert policy["validationMode"] == "FAIL_ON_ANY_FINDINGS", policy["name"]
+    lenient = [p["name"] for p in _policies() if p["validationMode"] != "FAIL_ON_ANY_FINDINGS"]
+    assert lenient == ["baseline_permit_workshop_tools"]
+    assert _by_name()["baseline_permit_workshop_tools"]["validationMode"] == "IGNORE_ALL_FINDINGS"
 
 
 def test_the_baseline_is_an_exact_allow_list_not_a_wildcard() -> None:
