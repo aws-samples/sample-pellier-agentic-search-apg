@@ -67,11 +67,12 @@ editing.
 
 ## Dependency overrides
 
-`package.json` `overrides` pins `minimatch` 11.0.8 under
-`@typescript-eslint/typescript-estree`, a lint-time dependency, for GHSA-g3hv-75wg-m249: no
-10.x release fixes it, and typescript-estree 8.72.2 still asks for `^10.2.2`. Remove the
-override once typescript-estree requires `^11.0.1`, and run lint, type-check, the tests and the
-build after either change.
+`package.json` `overrides` pins `minimatch` 11.0.12 under
+`@typescript-eslint/typescript-estree`, a lint-time dependency: no 10.x release fixes
+GHSA-g3hv-75wg-m249, the locked typescript-estree 8.59.0 asks for `^10.2.2`, and 11.0.10 is the
+first release past GHSA-3924-r96c-gp9w. typescript-estree 8.73.0 and newer ask for `^11.0.1`, so
+upgrading typescript-eslint to 8.73.0 or newer lets the override go; make that upgrade as its
+own change. Run lint, type-check, the tests and the build after either change.
 
 ## Frontend validation
 
