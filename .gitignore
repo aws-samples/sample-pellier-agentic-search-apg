@@ -32,8 +32,10 @@ pellier/config/mcp-server-config.json
 
 # Claude Code worktrees, debug logs, scheduled tasks, and local settings are
 # machine-local. Project skills are reviewed source and ship with the workshop, and so
-# does settings.json: it starts the coach in manual mode, asking before each edit or
-# command, where Claude Code's own default runs tool calls without asking.
+# does settings.json: it starts Claude Code in Manual mode, asking before each edit or
+# command, for anyone who clones the repository. Workshop boxes run the coach in auto
+# mode with approval rules from root-owned managed settings (bootstrap-environment.sh),
+# which outrank this file.
 .claude/*
 !.claude/skills/
 !.claude/skills/**

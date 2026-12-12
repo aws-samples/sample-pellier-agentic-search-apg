@@ -946,6 +946,13 @@ export AWS_DEFAULT_REGION=${AWS_REGION:-us-east-1}
 # A floating alias could move to an untested model independently of this release.
 export CLAUDE_CODE_USE_BEDROCK=1
 export ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-global.anthropic.claude-sonnet-5-5}
+# The CLI also calls an Opus model and a fast model of its own (on first start and for
+# background work); left unset, it picks unpinned us.* profiles. Pin both to profiles the
+# model preflight proved for this account: its Opus slot follows BEDROCK_OPUS_MODEL from
+# .env, which the preflight sets to Sonnet 5.5 on an account denied Opus, and the fast slot
+# is Sonnet 5.5, because event accounts are not approved for Haiku.
+export ANTHROPIC_DEFAULT_OPUS_MODEL=${BEDROCK_OPUS_MODEL:-global.anthropic.claude-opus-5-5}
+export ANTHROPIC_DEFAULT_HAIKU_MODEL=global.anthropic.claude-sonnet-5-5
 export AWS_REGION=${AWS_REGION:-us-east-1}
 # The CLI is installed globally as root (/usr/bin/claude) but runs as the
 # participant user, so its auto-updater can't write the root-owned npm prefix

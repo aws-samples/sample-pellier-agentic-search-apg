@@ -87,14 +87,15 @@ log "✅ System packages installed"
 # keep the editor available for diagnostics if package installation fails.
 # Stage 2 and the governed health gate require Node 24 before declaring readiness.
 #
-# Node, TypeScript and Claude Code are pinned to the releases the 2026-11-02 test events
-# installed. Change one only as a tested upgrade, proven on a fresh test event;
+# Node and TypeScript are pinned to the releases the 2026-11-02 test events installed.
+# Claude Code 2.1.332 was npm's stable tag on 2026-12-12, replacing 2.1.316; it is not yet
+# proven on a test event. Change one only as a tested upgrade, proven on a fresh test event;
 # pellier/backend/tests/test_deployment_hardening_contract.py holds each pin.
 NODE_RPM_VERSION="24.22.2"
 NODE_RPM="nodejs-2:${NODE_RPM_VERSION}-1nodesource"
 NODESOURCE_SETUP_SHA256="10ccdafc20e22a8f0dfb372959a7abdf0c579b3480ed58dc7c9aa71c2f28b210"
 TYPESCRIPT_VERSION="5.9.3"
-CLAUDE_CODE_VERSION="2.1.316"
+CLAUDE_CODE_VERSION="2.1.332"
 log "Installing Node.js ${NODE_RPM_VERSION}..."
 
 # Why this is more than "dnf install nodejs":
@@ -135,6 +136,105 @@ for attempt in 1 2; do
     sleep 3
 done
 rm -f "$_node_setup"
+
+# The workshop coach (Claude Code, installed below once Node works) runs in auto mode, where
+# Claude Code's own check approves tool calls. That check runs a command the participant asks
+# for, so the ask rules keep the participant's approval in front of every workshop command:
+# sends, checks, the provided installs, catch-ups, resets, deploys and SQL files. The deny
+# rules hold the coach's limits: no Git, sudo or package installs; no reading credentials,
+# solutions/ or takeaway/; no editing tests, dependencies or CI. Bash rules match command
+# text, so a script that opens a file itself is outside them, as Claude Code's documentation
+# says. A project settings file cannot turn auto mode on, and one in the participant's home
+# could be loosened by the participant or by Claude itself, so these live in managed
+# settings: root-owned, read-only to the participant, and above every other settings file.
+# They are written before Node and the CLI, so any later install of the CLI starts with
+# them, and the CLI is not installed at all when they could not be written.
+_coach_rules=false
+if install -d -o root -g root -m 0755 /etc/claude-code && _managed_settings=$(mktemp); then
+    cat > "$_managed_settings" << 'MANAGEDEOF'
+{
+  "permissions": {
+    "defaultMode": "auto",
+    "ask": [
+      "Bash(uv *)",
+      "Bash(uvx *)",
+      "Bash(bash *)",
+      "Bash(sh *)",
+      "Bash(scripts/*)",
+      "Bash(./scripts/*)",
+      "Bash(python *)",
+      "Bash(python3 *)",
+      "Bash(python3.14 *)",
+      "Bash(psql *)",
+      "Bash(npx *)",
+      "Bash(npm *)",
+      "Bash(agentcore *)",
+      "Bash(aws *)"
+    ],
+    "deny": [
+      "Bash(git)",
+      "Bash(git *)",
+      "Bash(sudo *)",
+      "Bash(dnf *)",
+      "Bash(yum *)",
+      "Bash(pip install *)",
+      "Bash(pip3 install *)",
+      "Bash(python -m pip install *)",
+      "Bash(python3 -m pip install *)",
+      "Bash(python3.14 -m pip install *)",
+      "Bash(pipx *)",
+      "Bash(uv pip install *)",
+      "Bash(uv add *)",
+      "Bash(uv tool install *)",
+      "Bash(npm install)",
+      "Bash(npm install *)",
+      "Bash(npm i *)",
+      "Bash(npm ci)",
+      "Bash(npm ci *)",
+      "Bash(*.env*)",
+      "Bash(*.pgpass*)",
+      "Bash(env)",
+      "Bash(printenv)",
+      "Bash(printenv *)",
+      "Bash(*PASSWORD*)",
+      "Bash(*DATABASE_URL*)",
+      "Bash(*solutions*)",
+      "Bash(*/solution/*)",
+      "Bash(*takeaway*)",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(**/.pgpass)",
+      "Read(~/.aws/**)",
+      "Read(**/solutions/**)",
+      "Read(**/labs/*/solution/**)",
+      "Read(**/takeaway/**)",
+      "Edit(**/tests/**)",
+      "Edit(**/*.test.*)",
+      "Edit(**/package.json)",
+      "Edit(**/package-lock.json)",
+      "Edit(**/requirements*)",
+      "Edit(**/uv.lock)",
+      "Edit(**/pyproject.toml)",
+      "Edit(**/.github/**)",
+      "Edit(**/.env)",
+      "Edit(**/.env.*)",
+      "Edit(**/solutions/**)",
+      "Edit(**/takeaway/**)"
+    ]
+  }
+}
+MANAGEDEOF
+    if python3 -c 'import json, sys; p = json.load(open(sys.argv[1]))["permissions"]; sys.exit(not (p["defaultMode"] == "auto" and p["ask"] and p["deny"]))' "$_managed_settings" \
+        && install -o root -g root -m 0644 "$_managed_settings" /etc/claude-code/managed-settings.json; then
+        _coach_rules=true
+        log "✅ Claude Code managed settings: auto mode, with the coach's ask and deny rules (/etc/claude-code/managed-settings.json)"
+    else
+        warn "Claude Code managed settings could not be checked or written, so the coach is not installed below."
+    fi
+    rm -f "$_managed_settings"
+else
+    warn "Could not prepare /etc/claude-code for the coach's managed settings, so the coach is not installed below."
+fi
 
 if [ "$_node24_ok" = true ]; then
     _node_version="$(node --version 2>/dev/null)"
@@ -181,24 +281,28 @@ if [ "$_node24_ok" = true ]; then
         # Claude Code 2.1.280 or newer, so a pin older than that refuses the model.
         # The participant shell disables the auto-updater (bootstrap-labs.sh), so
         # the box keeps this release, and the log below records it.
-        log "Installing Claude Code ${CLAUDE_CODE_VERSION} for the workshop coding coach..."
-        if (umask 022; npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" >/dev/null 2>&1); then
-            # Same /usr/bin symlink defense as tsc above: the CLI runs as the
-            # PARTICIPANT user, whose PATH may not include npm's global prefix.
-            # Link npm's own binary: `command -v claude` can be this link itself.
-            _claude_bin="$(npm prefix -g 2>/dev/null)/bin/claude"
-            if [ -x "$_claude_bin" ] && [ "$_claude_bin" != "/usr/bin/claude" ]; then
-                ln -sf "$_claude_bin" /usr/bin/claude 2>/dev/null || true
-            fi
-            # Check as the participant, who runs it: a root-only install
-            # passed a root check while the coaching track had no CLI.
-            if _claude_version="$(runuser -u "$CODE_EDITOR_USER" -- claude --version 2>/dev/null)"; then
-                log "✅ Claude Code CLI installed: ${_claude_version} ($(command -v claude 2>/dev/null)), runs as $CODE_EDITOR_USER"
-            else
-                warn "Claude Code CLI installed but $CODE_EDITOR_USER cannot run it. Recover: 'sudo chmod -R a+rX /usr/lib/node_modules/@anthropic-ai'."
-            fi
+        if [ "$_coach_rules" != true ]; then
+            warn "Claude Code CLI not installed: /etc/claude-code/managed-settings.json was not written, and without it the coach would start in auto mode with no approval rules. Participants can follow the guide without the coach; show this line to a facilitator."
         else
-            warn "Claude Code CLI install failed - participants can follow the guide and ask a facilitator for help. Recover: 'sudo npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}'."
+            log "Installing Claude Code ${CLAUDE_CODE_VERSION} for the workshop coding coach..."
+            if (umask 022; npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" >/dev/null 2>&1); then
+                # Same /usr/bin symlink defense as tsc above: the CLI runs as the
+                # PARTICIPANT user, whose PATH may not include npm's global prefix.
+                # Link npm's own binary: `command -v claude` can be this link itself.
+                _claude_bin="$(npm prefix -g 2>/dev/null)/bin/claude"
+                if [ -x "$_claude_bin" ] && [ "$_claude_bin" != "/usr/bin/claude" ]; then
+                    ln -sf "$_claude_bin" /usr/bin/claude 2>/dev/null || true
+                fi
+                # Check as the participant, who runs it: a root-only install
+                # passed a root check while the coaching track had no CLI.
+                if _claude_version="$(runuser -u "$CODE_EDITOR_USER" -- claude --version 2>/dev/null)"; then
+                    log "✅ Claude Code CLI installed: ${_claude_version} ($(command -v claude 2>/dev/null)), runs as $CODE_EDITOR_USER"
+                else
+                    warn "Claude Code CLI installed but $CODE_EDITOR_USER cannot run it. Recover: 'sudo chmod -R a+rX /usr/lib/node_modules/@anthropic-ai'."
+                fi
+            else
+                warn "Claude Code CLI install failed - participants can follow the guide and ask a facilitator for help. Recover: 'sudo npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}'."
+            fi
         fi
     fi
 else

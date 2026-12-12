@@ -95,8 +95,115 @@ def test_the_coach_runs_a_workshop_command_only_when_asked_and_approved():
         assert 'when the participant asks' in text, name
         assert 'approve' in text, name
         assert 'Never run Git' in text, name
-    settings = __import__('json').loads((ROOT / '.claude/settings.json').read_text())
-    assert settings['permissions']['defaultMode'] == 'manual', 'every command asks first'
+    project = __import__('json').loads((ROOT / '.claude/settings.json').read_text())
+    assert project == {'permissions': {'defaultMode': 'default'}}, (
+        'a clone asks before each command; on the box, managed settings outrank this file')
+
+
+def _managed_settings() -> dict:
+    """The Claude Code managed settings bootstrap writes for the coach, parsed."""
+    import json
+    source = (ROOT / 'scripts/bootstrap-environment.sh').read_text()
+    body = source.split("<< 'MANAGEDEOF'\n", 1)[1].split('\nMANAGEDEOF', 1)[0]
+    return json.loads(body)
+
+
+def _matches(rules: list, tool: str, value: str) -> bool:
+    """Whether a rule like ``Bash(git *)`` covers ``value`` under the documented wildcard
+    reading, where ``*`` stands for any text and ``~/`` for the participant's home. Claude
+    Code's own matcher is proved on a box."""
+    import fnmatch
+    prefix = f'{tool}('
+    patterns = [rule[len(prefix):-1] for rule in rules
+                if rule.startswith(prefix) and rule.endswith(')')]
+    return any(fnmatch.fnmatchcase(value, BOX_HOME + pattern[1:] if pattern.startswith('~/')
+                                   else pattern)
+               for pattern in patterns)
+
+
+BOX_REPO = '/workshop/sample-pellier-agentic-search-apg'
+BOX_HOME = '/home/participant'
+COACH_COMMANDS = (
+    'uv run scripts/lab_run.py send --lab 4 --shopper-only',
+    'uv run scripts/lab_run.py solution --lab 1 --task 1A',
+    'uv run scripts/lab_run.py finish --lab 4',
+    'uv run scripts/lab_run.py fast-track',
+    'uv run scripts/lab_run.py reset --lab 4',
+    'uv run scripts/lab_run.py local',
+    'uv run scripts/lab3_check.py --task 3B',
+    'uv run scripts/provision_agentcore_end_to_end.py --repo-path "$PWD" --mode participant',
+    'uv run scripts/follow_credit.py',
+    'bash scripts/reset-governed-workshop.sh',
+    'psql -f workshop/lab-4-absence.sql',
+    'psql -f labs/03-deploy/3B-row-ownership.sql',
+    'python3 -c "import sys"',
+    'python3.14 scripts/workshop_evidence.py',
+    'aws rds delete-db-cluster --db-cluster-identifier pellier --skip-final-snapshot',
+)
+
+
+def test_the_box_coach_starts_in_auto_mode_and_asks_before_every_workshop_command():
+    """Owner, 12 Dec 2026: the coach runs in auto mode on the box, and auto mode's check runs a
+    command the participant asks for (a test box ran an asked-for `aws rds delete-db-cluster`
+    with no prompt). So ask rules keep the approval in front of each workshop command, and no
+    deny rule may catch one, because a deny outranks an ask."""
+    permissions = _managed_settings()['permissions']
+    assert permissions['defaultMode'] == 'auto'
+    for command in COACH_COMMANDS:
+        assert _matches(permissions['ask'], 'Bash', command), command
+        assert not _matches(permissions['deny'], 'Bash', command), command
+    assert not _matches(permissions['ask'] + permissions['deny'], 'Bash', 'grep -n marker labs')
+
+
+def test_the_box_coach_s_limits_are_deny_rules():
+    """The coach never runs Git, sudo or package installs, reads credentials, solutions/ or
+    takeaway/, or edits tests, dependencies or CI (CLAUDE.md, Participant mode). Read rules
+    also cover `cat` and the other file commands Claude Code recognises; the Bash rules catch
+    the reads it does not, such as `grep -r` into solutions/."""
+    deny = _managed_settings()['permissions']['deny']
+    for command in ('git', 'git status', 'git -C . push', 'git push origin governed',
+                    'sudo dnf install jq', 'pip install requests', 'pipx install x',
+                    'python3.14 -m pip install x', 'uv add httpx', 'npm install',
+                    'npm install -g x', 'cat pellier/backend/.env', 'cat ~/.pgpass',
+                    'env', 'printenv', 'printenv DB_PASSWORD', 'echo "$PGPASSWORD"',
+                    'echo $DATABASE_URL',
+                    'grep -rn give_store_credit solutions/', 'ls takeaway',
+                    'cat labs/01-retrieve/solution/1B-search-plan.py'):
+        assert _matches(deny, 'Bash', command), command
+    for path in (f'{BOX_REPO}/pellier/backend/.env', f'{BOX_REPO}/.env', f'{BOX_HOME}/.pgpass',
+                 f'{BOX_HOME}/.aws/credentials',
+                 f'{BOX_REPO}/solutions/lab-4-govern/policies/credit_limit.cedar',
+                 f'{BOX_REPO}/labs/01-retrieve/solution/1B-search-plan.py',
+                 f'{BOX_REPO}/takeaway/governed-postgres-agent/SKILL.md'):
+        assert _matches(deny, 'Read', path), path
+    for path in ('pellier/backend/tests/test_lab1_retry.py',
+                 'pellier/frontend/src/components/ChatDrawer.test.tsx',
+                 'pellier/frontend/package.json', 'pellier/backend/requirements.lock',
+                 'pellier/backend/uv.lock', '.github/workflows/quality.yml'):
+        assert _matches(deny, 'Edit', f'{BOX_REPO}/{path}'), path
+    for path in ('pellier/backend/services/search_plan.py', 'workshop/lab-1-fusion.sql',
+                 'workshop/lab-2-check-stock.sql', 'workshop/lab-3-row-ownership.sql',
+                 'workshop/lab-4-credit-writer.sql', 'policies/credit_limit.cedar',
+                 'scripts/deploy/gateway_tool_schemas.py'):
+        assert not _matches(deny, 'Edit', f'{BOX_REPO}/{path}'), path
+    assert not _matches(deny, 'Read', f'{BOX_REPO}/pellier/backend/services/chat.py')
+
+
+def test_bootstrap_writes_the_managed_settings_before_any_install_and_fails_closed():
+    """Managed settings outrank every other settings file, and the participant cannot edit a
+    root-owned one. They are written before Node and the CLI, so any install of the CLI starts
+    with them, and the CLI is not installed when they could not be written: without them the
+    coach would start in auto mode with no rules."""
+    source = (ROOT / 'scripts/bootstrap-environment.sh').read_text()
+    install = ('install -o root -g root -m 0644 "$_managed_settings" '
+               '/etc/claude-code/managed-settings.json')
+    cli = 'npm install -g "@anthropic-ai/claude-code@'
+    assert install in source
+    assert source.index(install) < source.index('if [ "$_node24_ok" = true ]; then')
+    gate = source.index('if [ "$_coach_rules" != true ]; then')
+    assert gate < source.index(cli) < source.index('\nfi\n', gate)
+    assert source.count('_coach_rules=true') == 1
+    assert source.index('_coach_rules=false') < source.index('_coach_rules=true')
 
 
 def test_the_coach_names_each_step_s_real_commands_and_pass_lines():

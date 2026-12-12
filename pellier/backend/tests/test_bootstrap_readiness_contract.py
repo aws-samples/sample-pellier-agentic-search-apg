@@ -110,11 +110,46 @@ def test_claude_code_leaves_the_pinned_editor_extensions_alone() -> None:
 
 
 def test_bootstrap_and_preflight_pin_only_claude_5_profiles() -> None:
-    """Every Claude model the workshop provisions is a global Claude 5 profile."""
+    """Every Claude model the workshop provisions is a global Claude 5 profile.
+
+    The event accounts are approved for Opus 5 and Sonnet 5, not Haiku, so Claude Code's own
+    fast slot (``ANTHROPIC_DEFAULT_HAIKU_MODEL``) is pinned to Sonnet 5.5.
+    """
     for path in (BOOTSTRAP, REPO / "scripts" / "check_model_access.py"):
         source = path.read_text(encoding="utf-8")
-        assert "haiku" not in source.lower(), path.name
+        assert not re.search(r"claude-haiku|haiku-\d", source, re.IGNORECASE), path.name
         assert "BEDROCK_FAST_MODEL" not in source, path.name
+        for major in re.findall(r"anthropic\.claude-[a-z]+-(\d+)", source):
+            assert int(major) >= 5, path.name
+
+
+@pytest.mark.parametrize(("env_line", "opus"), [
+    ("BEDROCK_OPUS_MODEL='global.anthropic.claude-sonnet-5-5'\n",
+     "global.anthropic.claude-sonnet-5-5"),
+    ("", "global.anthropic.claude-opus-5-5"),
+], ids=["account denied Opus", "no preflight value"])
+def test_claude_code_pins_its_own_opus_and_fast_models(
+    tmp_path: Path, env_line: str, opus: str,
+) -> None:
+    """Left unset, Claude Code 2.1.316 and 2.1.332 call an unpinned us.* Opus profile on first
+    start (a test box, 12 Dec 2026). Its Opus slot follows the profile the model preflight
+    proved, so an account denied Opus never sends the coach to Opus."""
+    source = BOOTSTRAP.read_text(encoding="utf-8")
+    opening = "printf '%s\\n' \"$BASHRC_BEGIN\"\ncat << 'EOF'\n"
+    start = source.index(opening) + len(opening)
+    participant_shell = source[start:source.index("\nEOF\n", start)]
+    env_file = tmp_path / ".env"
+    env_file.write_text(env_line)
+    shell = participant_shell.replace("/workshop/sample-pellier-agentic-search-apg/.env",
+                                      str(env_file))
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         shell + '\nprintf "%s|%s" "$ANTHROPIC_DEFAULT_OPUS_MODEL" '
+                 '"$ANTHROPIC_DEFAULT_HAIKU_MODEL"'],
+        capture_output=True, text=True, check=True, env={"PATH": "/usr/bin:/bin"},
+        cwd=tmp_path,
+    )
+    assert result.stdout.splitlines()[-1] == f"{opus}|global.anthropic.claude-sonnet-5-5"
 
 
 def test_facilitator_dry_run_preflights_the_recommended_claude_lane() -> None:
