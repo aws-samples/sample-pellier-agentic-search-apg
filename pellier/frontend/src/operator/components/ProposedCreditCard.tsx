@@ -20,7 +20,7 @@ import React from 'react'
 import { StatusTag, type TagTone } from '../../components/turn'
 import { useOptionalAuth } from '../../contexts/AuthContext'
 import type {
-  ExecutionRecord, OperatorExecutionResult, OperatorExecutionState, OperatorReview,
+  ActionAssurance, ExecutionRecord, OperatorExecutionResult, OperatorExecutionState, OperatorReview,
 } from '../../services/operator'
 import type { ReviewController } from '../hooks/useReview'
 import { WAITING_TAG } from '../vocabulary'
@@ -172,6 +172,10 @@ function approvalCheck(review: OperatorReview, decider: string, approver: string
 
 function policyCheck(review: OperatorReview, attempted: boolean): Check {
   const { policy } = review.assurance
+  if (attempted && policy === 'PENDING' && review.execution?.lastAttempt?.outcome === 'started') {
+    return { key: 'policy', label: 'Policy', tone: 'pending', tag: 'No answer yet',
+             detail: gatewayDetail(review.execution.notes.policy ?? 'The call was sent and no answer is stored yet.') }
+  }
   if (!attempted || policy === 'PENDING') {
     return { key: 'policy', label: 'Policy', tone: 'pending', tag: 'Not evaluated yet',
              detail: splitDetail('Cedar is asked only when the approved credit is executed through the Gateway.') }
@@ -196,9 +200,20 @@ function policyCheck(review: OperatorReview, attempted: boolean): Check {
            detail: gatewayDetail(review.execution?.notes.policy ?? 'The engine was asked and its decision could not be read. This is not an ALLOW.') }
 }
 
-function recordedCheck(record: ExecutionRecord | null, attempted: boolean, policy: string): Check {
+/** The call failed in transit and the tables show nothing: the Gateway call may have committed. */
+const OUTCOME_UNVERIFIED: Check = {
+  key: 'recorded', label: 'Recorded', tone: 'pending', tag: 'Outcome unverified',
+  detail: { verdict: 'No store_credits row and no tool_audit row for this key.' },
+}
+
+function recordedCheck(
+  record: ExecutionRecord | null, attempted: boolean, axes: ActionAssurance,
+): Check {
+  const { policy, aurora } = axes
   if (!attempted || !record) {
-    return { key: 'recorded', label: 'Recorded', tone: 'pending', tag: 'Nothing written',
+    const unverified = attempted && aurora === 'OUTCOME_UNKNOWN'
+    return { key: 'recorded', label: 'Recorded', tone: 'pending',
+             tag: unverified ? OUTCOME_UNVERIFIED.tag : 'Nothing written',
              detail: splitDetail('An executed credit leaves exactly one store_credits row and one tool_audit row for its key.') }
   }
   if (!record.readable) {
@@ -230,6 +245,7 @@ function recordedCheck(record: ExecutionRecord | null, attempted: boolean, polic
     }
   }
   if (credits === 0 && audits === 0) {
+    if (aurora === 'OUTCOME_UNKNOWN') return OUTCOME_UNVERIFIED
     return {
       key: 'recorded', label: 'Recorded', tone: 'blocked', tag: 'Not written',
       detail: policy === 'DENY'
@@ -364,13 +380,12 @@ const ProposedCreditCard: React.FC<Props> = ({ controller, items, compact = fals
   const record = execution?.record ?? storedRecord
   const attempted = Boolean(execution || review.execution)
   const axes = execution ? execution.assurance : review.assurance
-  const policy = execution ? axes.policy : review.assurance.policy
   // The decider the review recorded, the same for every staff member reading it.
   const decider = presentIdentity(review.decidedByName)
   const checks: Check[] = [
     approvalCheck(review, decider, approver),
     policyCheck({ ...review, assurance: axes }, attempted),
-    recordedCheck(record, attempted, policy),
+    recordedCheck(record, attempted, axes),
   ]
   const pending = review.humanState === 'confirmation_required'
   // The Lab 4 check's probe is probe data: the desk never executes it.

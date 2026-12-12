@@ -12,6 +12,7 @@ solutions applied runs the same tests.
 from __future__ import annotations
 
 import importlib
+import json
 import os
 import sys
 from pathlib import Path
@@ -41,6 +42,7 @@ CREDIT = {
     "credit_id": 1, "approval_id": 3, "customer_id": "CUST-JESSICA",
     "amount_cents": 10000, "approved_cents": 10000,
     "idempotency_key": "operator-review:3:" + "a" * 32,
+    "approval_status": "approved", "review_key": "operator-review:3:" + "a" * 32,
     "credit_rows": 1, "audit_rows": 1,
 }
 
@@ -193,7 +195,9 @@ def _finding(task: str, state: str) -> Any:
 class TestLabsThreeAndFour:
     BUILD_ROW = {"audit_id": 4, "turn_id": "turn-abc", "tool": "get_tickets",
                  "deployed_fingerprint": BUILD, "deployed_tools_fingerprint": TOOLS_BUILD}
-    THEO_READ = {"audit_id": 4, "turn_id": "turn-abc", "customer_id": "CUST-THEO"}
+    THEO_READ = {"audit_id": 4, "turn_id": "turn-abc", "customer_id": "CUST-THEO",
+                 "result_status": "success", "result_customer_id": "CUST-THEO",
+                 "deployed_fingerprint": BUILD, "deployed_tools_fingerprint": TOOLS_BUILD}
 
     @pytest.fixture(autouse=True)
     def _row_policies_hold(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -234,6 +238,16 @@ class TestLabsThreeAndFour:
         finding = evidence.task_3b(rows, BUILD, _remembered())
         assert finding.state == FAILED
         assert "1 for anyone else" in finding.observed
+
+    @pytest.mark.parametrize("change", [
+        {"result_status": None, "result_customer_id": None},
+        {"deployed_fingerprint": "a" * 64},
+        {"deployed_tools_fingerprint": "stale"},
+    ], ids=["failed-call", "old-build", "wrong-tools-digest"])
+    def test_a_ticket_read_that_failed_or_ran_another_build_does_not_prove_3b(
+            self, change: dict) -> None:
+        rows = {"build": self.BUILD_ROW, "tickets": [{**self.THEO_READ, **change}]}
+        assert evidence.task_3b(rows, BUILD, _remembered()).state == NOT_YET
 
     def test_3a_and_3b_read_their_regions(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """3B's rows are not enough: a starter predicate leaves the row policies unwritten."""
@@ -303,11 +317,26 @@ class TestLabsThreeAndFour:
         assert evidence.credit_findings({**CREDIT, "amount_cents": 10001})["amount"] == FAILED
 
     def test_one_credit_for_the_approved_amount_is_proved(self) -> None:
-        assert evidence.credit_findings(dict(CREDIT)) == {"once": PASSED, "amount": PASSED}
+        assert evidence.credit_findings(dict(CREDIT)) == {
+            "once": PASSED, "amount": PASSED, "review": PASSED}
+
+    def test_a_credit_of_any_other_amount_is_not_jessicas_100_dollars(self) -> None:
+        other = {**CREDIT, "amount_cents": 5000, "approved_cents": 5000}
+        assert evidence.credit_findings(other)["amount"] == FAILED
+
+    @pytest.mark.parametrize("change", [{"idempotency_key": "unrelated"},
+                                        {"approval_status": "pending"}, {"review_key": None}])
+    def test_the_credit_must_carry_the_approved_reviews_own_key(self, change: dict) -> None:
+        assert evidence.credit_findings({**CREDIT, **change})["review"] == FAILED
+        assert evidence.credit_finding({**CREDIT, **change}).state == FAILED
+
+    def test_no_credit_yet_is_not_yet(self) -> None:
+        assert evidence.credit_finding(None).state == NOT_YET
 
     def test_a_failed_attempt_beside_the_applied_row_is_still_once(self) -> None:
         row = {**CREDIT, "attempt_rows": 1}
-        assert evidence.credit_findings(row) == {"once": PASSED, "amount": PASSED}
+        assert evidence.credit_findings(row) == {
+            "once": PASSED, "amount": PASSED, "review": PASSED}
         assert "1 other attempt that did not apply" in " ".join(evidence.credit_finding(row).evidence)
 
 
@@ -423,3 +452,41 @@ def test_lab_4a_reads_the_real_schema(
     monkeypatch.setattr(evidence, "CEDAR_POLICY", SOLVED_RULE)
     rows = evidence._rows(cfg, check.connect)
     assert evidence.task_4a(rows["lab4"]).state == PASSED
+
+
+def test_lab_4a_payment_rows_are_the_gateways_applied_row_under_the_reviews_key(
+    fresh_db: Any,  # noqa: F811
+) -> None:
+    """The credit counts only with the approved review's key and one applied Gateway audit row.
+
+    ``tool_audit`` is append-only, so later rows are added, never rewritten: Nadia's replay and
+    a row from another caller are attempts and leave the check passing; a second applied
+    Gateway row under the same key is a second write and fails it.
+    """
+    from tests.test_lab4_starter_failure import _jessicas_credit
+
+    cfg = _cfg(fresh_db)
+
+    def audit(conn: Any, key: str, caller: str, result: str) -> None:
+        conn.execute("INSERT INTO pellier.tool_audit "
+                     "(session_id, tool, caller, args, result, latency_ms) "
+                     "VALUES ('turn-desk', 'give_store_credit', %s, %s::jsonb, %s::jsonb, 5)",
+                     (caller, json.dumps({"idempotency_key": key}), result))
+
+    with psycopg.connect(host=str(fresh_db.socket), port=5432, user="postgres",
+                         dbname="postgres", autocommit=True, row_factory=dict_row) as conn:
+        key = _jessicas_credit(conn)
+        row = evidence._rows(cfg, check.connect)["lab4"]["credit"]
+        assert (row["credit_rows"], row["audit_rows"], row["review_key"]) == (1, 1, key)
+        assert evidence.credit_finding(row).state == PASSED
+
+        audit(conn, key, "gateway", '{"status": "success", "idempotent_replay": true}')
+        audit(conn, key, "sub-nadia", '{"status": "success"}')
+        row = evidence._rows(cfg, check.connect)["lab4"]["credit"]
+        assert (row["audit_rows"], row["attempt_rows"]) == (1, 2)
+        assert evidence.credit_finding(row).state == PASSED
+
+        audit(conn, key, "gateway", '{"status": "success"}')
+        row = evidence._rows(cfg, check.connect)["lab4"]["credit"]
+        assert row["audit_rows"] == 2
+        assert evidence.credit_finding(row).state == FAILED

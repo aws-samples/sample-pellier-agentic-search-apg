@@ -6,10 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from models.search import ANSWER_CARDS_MAX, ChatRequest
-from services.chat import (
-    _effective_price_limit,
-    _reconcile_continuity_followup,
-)
+from services.chat import _reconcile_continuity_followup
 
 
 def test_chat_request_rejects_a_malformed_customer_id() -> None:
@@ -66,26 +63,6 @@ def test_chat_history_carries_every_card_the_answer_showed() -> None:
     assert [card.id for card in cards] == [60, 61, 62, 63]
     with pytest.raises(ValidationError):
         _history_with(ANSWER_CARDS_MAX + 1)
-
-
-def test_a_price_ceiling_survives_into_the_next_turn() -> None:
-    history = [
-        {
-            "role": "user",
-            "content": "Keep it under $100 and in stock. Show me the strongest two options.",
-        },
-        {
-            "role": "assistant",
-            "content": "The candle and incense holder are the strongest two.",
-        },
-    ]
-    assert (
-        _effective_price_limit(
-            "Which one should I choose? Compare the two options using their current prices and availability.",
-            history,
-        )
-        == 100
-    )
 
 
 def test_a_followup_card_matches_the_prior_product_named_in_the_prose() -> None:

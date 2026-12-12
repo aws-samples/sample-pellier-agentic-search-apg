@@ -277,3 +277,42 @@ describe("the answer's picks lead the grid", () => {
     expect(shown().rankings.map(call => call.finding)).toEqual(['1 found', '1 found'])
   })
 })
+
+describe('overlapping turns', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('[]', { status: 200 })))
+    render(<StoreResultsProvider><Probe /></StoreResultsProvider>)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  const of = (turnId: string, event: TurnEvent): TurnEvent => ({ ...event, turnId })
+
+  it('ignores steps and the end of a turn that is no longer the running one', () => {
+    send(
+      { type: 'start', query: 'a linen throw', turnId: 'typed-1' },
+      { type: 'start', query: 'a gift under $100', turnId: 'turn-b' },
+      of('turn-b', step('search_products', 'running')),
+      of('turn-b', step('search_products', 'done', ['7', '8'])),
+    )
+    send(
+      of('typed-1', step('search_products', 'done', ['1', '2'])),
+      { type: 'end', outcome: 'failed', turnId: 'typed-1' },
+    )
+
+    expect(current!.view).toMatchObject({ kind: 'results', query: 'a gift under $100' })
+    expect(gridIds()).toEqual(['7', '8'])
+    expect(current!.failed).toBe(false)
+
+    send({ type: 'end', outcome: 'complete', turnId: 'turn-b', picks: ['8'] })
+    expect(gridIds()).toEqual(['8', '7'])
+  })
+
+  it('still takes events that name no turn', () => {
+    send(
+      { type: 'start', query: 'linen', turnId: 'turn-b' },
+      step('search_products', 'running'),
+      step('search_products', 'done', ['3']),
+    )
+    expect(gridIds()).toEqual(['3'])
+  })
+})

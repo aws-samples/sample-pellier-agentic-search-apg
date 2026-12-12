@@ -458,6 +458,7 @@ class TestLab4:
         "credit_id": 1, "approval_id": 3, "customer_id": "CUST-JESSICA",
         "amount_cents": 10000, "approved_cents": 10000,
         "idempotency_key": "operator-review:3:" + "a" * 32,
+        "approval_status": "approved", "review_key": "operator-review:3:" + "a" * 32,
         "credit_rows": 1, "audit_rows": 1,
     }
 
@@ -469,6 +470,7 @@ class TestLab4:
 
     @pytest.mark.parametrize("change", [
         {"credit_rows": 2}, {"audit_rows": 0}, {"audit_rows": 2}, {"amount_cents": 10001},
+        {"idempotency_key": "unrelated"}, {"approval_status": "pending"},
     ])
     def test_anything_but_once_for_the_approved_amount_fails(self, change) -> None:
         evidence = FakeEvidence({"FROM pellier.store_credits sc": {**self.CREDIT, **change}})

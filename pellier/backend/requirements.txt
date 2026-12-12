@@ -34,7 +34,6 @@ multidict>=6.9.1
 # Security floor for the tracing API Strands and the AgentCore Runtime share.
 opentelemetry-api>=1.45.2
 defusedxml>=0.7.1
-tiktoken>=0.5.0
 
 # Lab 4: AgentCore
 PyJWT>=2.15.1

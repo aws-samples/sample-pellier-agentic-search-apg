@@ -598,7 +598,7 @@ async def list_reviews(
             detail="review_queue_unavailable: could not read pellier.approvals.",
         ) from exc
 
-    records = await asyncio.gather(*(_execution_record(ge, row) for row in rows))
+    records = await _execution_records(ge, db, rows)
     reviews = [_review_payload(row, record) for row, record in zip(rows, records)]
     requests = [_request_payload(row) for row in request_rows]
     return {
@@ -912,6 +912,15 @@ async def _execution_record(ge: Any, row: Dict[str, Any], db: Any = None) -> Opt
     return await ge.evidence_for_key(db, _write_key(row))
 
 
+async def _execution_records(
+    ge: Any, db: Any, rows: List[Dict[str, Any]]
+) -> List[Optional[Dict[str, Any]]]:
+    """``_execution_record`` for every review, with one evidence read for all keys."""
+    keys = [_write_key(row) if row.get("execution_turn_id") else None for row in rows]
+    by_key = await ge.evidence_for_keys(db, [k for k in keys if k]) if any(keys) else {}
+    return [by_key.get(k) if k else None for k in keys]
+
+
 # After a reload the policy axis is read from the review's last_attempt: the
 # desk's record of the last time a person ran it, and who answered (the
 # Gateway, the desk's own refusal, a failed call, or an in-process run). It is
@@ -938,33 +947,20 @@ def _assurance_from_record(
     """The four axes once an execution has begun.
 
     Policy is the stored answer from the last attempt, or NOT_RECORDED when
-    none is stored. Aurora and evidence are read from the tables. The human
-    axis stays the human axis: a confirmation is not revised by what the
-    governance layers went on to decide.
+    none is stored. Aurora and evidence come from the tables, through the
+    reconciliation Execute uses, so a reload never relabels what Execute
+    reported. The human axis stays the human axis: a confirmation is not
+    revised by what the governance layers went on to decide.
     """
+    from services import governed_execution as ge
+
     base = _assurance(human_state)
     if not row.get("execution_turn_id") or record is None:
         return base
     attempt = _last_attempt(row)
     policy = str(attempt.get("policy") or "NOT_RECORDED") if attempt else "NOT_RECORDED"
-    if not record.get("readable"):
-        return {**base, "policy": policy, "aurora": "OUTCOME_UNKNOWN", "evidence": "PENDING"}
-    # A committed credit outranks its receipt: the audit row commits on its
-    # own and may be missing, but a credit row means Aurora applied the write.
-    if record.get("creditRows"):
-        evidence = "RECEIPTED" if record.get("appliedAuditRows") else "RECEIPT_MISSING"
-        return {**base, "policy": policy, "aurora": "PERMITTED", "evidence": evidence}
-    if not record.get("auditRows"):
-        return {**base, "policy": policy, "aurora": "NOT_REACHED", "evidence": "NO_EXECUTION"}
-    from services import governed_execution as ge
-
-    # An audit row without a credit: the stored envelope says why, and the live
-    # path's classifier reads it, so a desk refresh never changes the axis.
-    last_result = record.get("lastResult")
-    aurora = (
-        ge.classify_aurora(last_result)[0] if last_result else ge.AURORA_OUTCOME_UNKNOWN
-    )
-    return {**base, "policy": policy, "aurora": aurora, "evidence": "ATTEMPT_RECEIPT"}
+    aurora, evidence = ge.reconcile_outcome(attempt.get("outcome") if attempt else None, record)
+    return {**base, "policy": policy, "aurora": aurora, "evidence": evidence}
 
 
 def _execution_payload(

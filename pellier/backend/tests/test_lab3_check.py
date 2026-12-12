@@ -76,18 +76,86 @@ class TestTheBuild:
 
 
 class TestTheReads:
-    THEO = {"audit_id": 7, "turn_id": "turn-theo", "customer_id": "CUST-THEO"}
+    THEO = {"audit_id": 7, "turn_id": "turn-theo", "customer_id": "CUST-THEO",
+            "result_status": "success", "result_customer_id": "CUST-THEO",
+            "deployed_fingerprint": BUILD, "deployed_tools_fingerprint": TOOLS_BUILD}
+
+    def judge(self, rows, probe=None, local=BUILD):
+        return lab3.judge_tickets(rows, probe, local=local)
 
     def test_theos_own_reads_are_proved(self) -> None:
-        finding = lab3.judge_tickets([self.THEO])
+        finding = self.judge([self.THEO])
         assert finding.state == check.PASSED
         assert finding.observed == "1 executed call, 1 for CUST-THEO, 0 for anyone else"
 
     def test_a_read_for_jessica_contradicts(self) -> None:
-        finding = lab3.judge_tickets([self.THEO, {**self.THEO, "customer_id": "CUST-JESSICA"}])
+        finding = self.judge([self.THEO, {**self.THEO, "customer_id": "CUST-JESSICA"}])
         assert finding.state == check.FAILED
         assert finding.observed == "2 executed calls, 1 for CUST-THEO, 1 for anyone else"
         assert "CUST-JESSICA" in " ".join(finding.evidence)
+
+    def test_a_failed_read_alone_is_not_theos_tickets(self) -> None:
+        failed = {**self.THEO, "result_status": None, "result_customer_id": None}
+        finding = self.judge([failed])
+        assert finding.state == check.NOT_YET
+        assert "on your build" in finding.observed
+        assert lab3.SEND in finding.next_step
+
+    def test_an_old_build_read_beside_a_newer_other_tool_call_is_not_enough(self) -> None:
+        old = {**self.THEO, "deployed_fingerprint": "a" * 64}
+        finding = self.judge([old])
+        assert finding.state == check.NOT_YET
+        # Says why the read does not count, so a resend is not a mystery.
+        assert "ran on a different build" in finding.observed
+        assert "ran on a different build" in finding.rules[0].next_step
+        assert lab3.SEND in finding.rules[0].next_step
+
+    def test_the_wrong_tools_digest_is_not_enough(self) -> None:
+        stale = {**self.THEO, "deployed_tools_fingerprint": "stale"}
+        assert self.judge([stale]).state == check.NOT_YET
+
+    def test_an_unstamped_read_cannot_be_compared(self) -> None:
+        unstamped = {**self.THEO, "deployed_fingerprint": None}
+        assert self.judge([unstamped]).state == check.COULD_NOT_CHECK
+        assert self.judge([self.THEO], local="").state == check.COULD_NOT_CHECK
+
+    def test_a_newest_read_on_an_earlier_build_is_not_yet_whatever_sits_behind_it(self) -> None:
+        unstamped = {**self.THEO, "audit_id": 3, "deployed_fingerprint": None}
+        old = {**self.THEO, "audit_id": 7, "deployed_fingerprint": "a" * 64}
+        finding = self.judge([unstamped, old])
+        assert finding.state == check.NOT_YET
+        assert "ran on a different build" in finding.observed
+
+    def test_a_newest_read_that_cannot_be_compared_is_not_hidden_by_an_older_one(self) -> None:
+        old = {**self.THEO, "audit_id": 3, "deployed_fingerprint": "a" * 64}
+        unstamped = {**self.THEO, "audit_id": 7, "deployed_fingerprint": None}
+        finding = self.judge([old, unstamped])
+        assert finding.state == check.COULD_NOT_CHECK
+        assert "ran on a different build" not in finding.observed
+
+    @pytest.mark.parametrize(("newer", "state"), [
+        ({"deployed_fingerprint": "a" * 64}, check.NOT_YET),
+        ({"deployed_fingerprint": None}, check.COULD_NOT_CHECK),
+    ], ids=["newer read on an earlier build", "newer read with no build stamp"])
+    def test_a_read_on_this_build_does_not_outvote_a_newer_one(
+        self, newer: dict, state: str,
+    ) -> None:
+        older_pass = {**self.THEO, "audit_id": 3}
+        latest = {**self.THEO, "audit_id": 7, **newer}
+        assert self.judge([older_pass, latest]).state == state
+
+    def test_a_success_returning_another_customer_is_not_theos(self) -> None:
+        odd = {**self.THEO, "result_customer_id": "CUST-JESSICA"}
+        assert self.judge([odd]).state == check.NOT_YET
+
+    def test_one_good_read_among_failures_and_old_builds_passes(self) -> None:
+        failed = {**self.THEO, "audit_id": 5, "result_status": None}
+        old = {**self.THEO, "audit_id": 6, "deployed_fingerprint": "a" * 64}
+        assert self.judge([failed, old, self.THEO]).state == check.PASSED
+
+    def test_a_foreign_failed_attempt_still_contradicts(self) -> None:
+        foreign = {**self.THEO, "customer_id": "CUST-JESSICA", "result_status": None}
+        assert self.judge([self.THEO, foreign]).state == check.FAILED
 
     def test_no_read_is_not_yet(self) -> None:
         assert lab3.judge_tickets([]).state == check.NOT_YET
@@ -271,14 +339,14 @@ def test_the_build_and_reads_are_read_from_the_real_schema(fresh_db: Any) -> Non
             INSERT INTO pellier.tool_audit
                    (session_id, tool, caller, args, result, latency_ms, build_fingerprint)
             VALUES ('turn-theo-1', 'get_tickets', 'gateway', jsonb_build_object('customer_id', 'CUST-THEO', 'tools_fingerprint', %s::text),
-                    '{"status": "success"}', 12, %s),
+                    '{"status": "success", "customer_id": "CUST-THEO", "tickets": []}', 12, %s),
                    ('persona-theo-x', 'get_tickets', 'agent', '{"customer_id": "CUST-THEO"}',
                     '{"status": "success"}', 9, NULL)""", (TOOLS_BUILD, BUILD))
     rows = lab3.read_rows(cfg)
     assert rows["build"]["deployed_fingerprint"] == BUILD
     assert [r["customer_id"] for r in rows["tickets"]] == ["CUST-THEO"], "Gateway reads only"
     assert lab3.judge_build(rows["build"], BUILD).state == check.PASSED
-    assert lab3.judge_tickets(rows["tickets"]).state == check.PASSED
+    assert lab3.judge_tickets(rows["tickets"], local=BUILD).state == check.PASSED
 
 
 def test_memory_evidence_uses_the_current_build_customer_and_reset(fresh_db, monkeypatch):
@@ -322,15 +390,16 @@ def test_the_reads_are_theos_turns_only(fresh_db: Any) -> None:  # noqa: F811
             INSERT INTO pellier.tool_audit
                    (session_id, tool, caller, args, result, latency_ms, build_fingerprint)
             VALUES ('turn-theo-scope', 'get_tickets', 'gateway', jsonb_build_object('customer_id', 'CUST-THEO', 'tools_fingerprint', %s::text),
-                    '{"status": "success"}', 12, %s),
+                    '{"status": "success", "customer_id": "CUST-THEO", "tickets": []}', 12, %s),
                    ('turn-jessica-scope', 'get_tickets', 'gateway',
-                    '{"customer_id": "CUST-JESSICA"}', '{"status": "success"}', 11, %s),
+                    '{"customer_id": "CUST-JESSICA"}',
+                    '{"status": "success", "customer_id": "CUST-JESSICA", "tickets": []}', 11, %s),
                    ('turn-jessica-scope', 'ask_a_person', 'gateway',
                     '{"customer_id": "CUST-JESSICA"}', '{"status": "handed_off"}', 10, %s)""",
                      (TOOLS_BUILD, BUILD, BUILD, BUILD))
     mine = [r for r in lab3.read_rows(cfg)["tickets"] if r["turn_id"].endswith("-scope")]
     assert [r["turn_id"] for r in mine] == ["turn-theo-scope"]
-    assert lab3.judge_tickets(mine).state == check.PASSED
+    assert lab3.judge_tickets(mine, local=BUILD).state == check.PASSED
 
     with psycopg.connect(host=str(fresh_db.socket), port=5432, user="postgres",
                          dbname="postgres", autocommit=True) as conn:
@@ -338,10 +407,49 @@ def test_the_reads_are_theos_turns_only(fresh_db: Any) -> None:  # noqa: F811
             INSERT INTO pellier.tool_audit
                    (session_id, tool, caller, args, result, latency_ms, build_fingerprint)
             VALUES ('turn-theo-scope', 'get_tickets', 'gateway', '{"customer_id": "CUST-JESSICA"}',
-                    '{"status": "success"}', 9, %s)""", (BUILD,))
+                    '{"status": "success", "customer_id": "CUST-JESSICA", "tickets": []}',
+                    9, %s)""", (BUILD,))
     mine = [r for r in lab3.read_rows(cfg)["tickets"] if r["turn_id"].endswith("-scope")]
     assert [r["customer_id"] for r in mine] == ["CUST-THEO", "CUST-JESSICA"]
-    assert lab3.judge_tickets(mine).state == check.FAILED
+    assert lab3.judge_tickets(mine, local=BUILD).state == check.FAILED
+
+
+def test_ticket_reads_are_judged_by_result_and_build_in_the_real_schema(
+        fresh_db: Any) -> None:  # noqa: F811
+    """The SQL carries each read's result, returned customer and build, so the judge can tell
+    a failed call, an old build and a wrong tools digest from Theo's successful current read."""
+    cfg = {"DB_HOST": str(fresh_db.socket), "DB_PORT": "5432", "DB_NAME": "postgres",
+           "DB_USER": "postgres", "DB_PASSWORD": ""}
+    theo = '{"customer_id": "CUST-THEO", "tools_fingerprint": "%s"}'
+    good = '{"status": "success", "customer_id": "CUST-THEO", "tickets": []}'
+
+    def insert(conn: Any, turn: str, tool: str, args: str, result: str, build: str) -> None:
+        conn.execute(
+            "INSERT INTO pellier.tool_audit (session_id, tool, caller, args, result, "
+            "latency_ms, build_fingerprint) "
+            "VALUES (%s, %s, 'gateway', %s::jsonb, %s::jsonb, 1, %s)",
+            (turn, tool, args, result, build))
+
+    with psycopg.connect(host=str(fresh_db.socket), port=5432, user="postgres",
+                         dbname="postgres", autocommit=True) as conn:
+        insert(conn, "turn-t-failed", "get_tickets", theo % TOOLS_BUILD,
+               '{"error": "The requested action could not be completed."}', BUILD)
+        insert(conn, "turn-t-old", "get_tickets", theo % TOOLS_BUILD, good, "a" * 64)
+        insert(conn, "turn-t-old", "get_orders", theo % TOOLS_BUILD, good, BUILD)
+        insert(conn, "turn-t-stale", "get_tickets", theo % "stale", good, BUILD)
+
+    def mine() -> list:
+        """This test's turns only: the module's tests share one database."""
+        return [r for r in lab3.read_rows(cfg)["tickets"] if r["turn_id"].startswith("turn-t-")]
+
+    rows = mine()
+    assert [r["result_status"] for r in rows] == [None, "success", "success"]
+    assert all(r["tool"] == "get_tickets" for r in rows)
+    assert lab3.judge_tickets(rows, local=BUILD).state == check.NOT_YET
+    with psycopg.connect(host=str(fresh_db.socket), port=5432, user="postgres",
+                         dbname="postgres", autocommit=True) as conn:
+        insert(conn, "turn-t-good", "get_tickets", theo % TOOLS_BUILD, good, BUILD)
+    assert lab3.judge_tickets(mine(), local=BUILD).state == check.PASSED
 
 
 def test_the_lab_3b_check_carries_the_row_ownership_findings(tmp_path: Path) -> None:

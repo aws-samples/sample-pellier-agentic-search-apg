@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional
 import pytest
 
 import services.chat as chat_module
-from services import tool_evidence
+from services import tool_evidence, turn_steps
 from services.chat import EnhancedChatService
 
 TURN = "turn-" + "a" * 32
@@ -697,3 +697,238 @@ def test_a_real_strands_failure_shows_failed_with_its_tool_and_model(service, mo
     running = [step for step in calls if step["status"] == "running"]
     assert running and all(step["builder"]["model_id"] == model_id for step in running), (
         "the running step names the model too, while the call is out")
+
+
+class _NoRows:
+    async def fetch_all(self, sql: str, *args: Any) -> List[Dict[str, Any]]:
+        return []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        'I found this.\n```json\n[{"productId": "999999", "name": "Made-up gift", '
+        '"price": 7, "quantity": 12}]\n```',
+        'I found these.\n```json\n["Made-up gift", "Another"]\n```',
+    ],
+)
+def test_a_card_comes_only_from_a_tool_result_never_from_the_models_text(
+    service, monkeypatch, answer: str,
+) -> None:
+    """A product the search did not return is not a card, however the reply spells it."""
+    service.db_service = _NoRows()
+    empty = json.dumps({"status": "success", "products": [], "count": 0})
+    agent = ScriptedAgent(
+        [{"tool": "search_products", "input": {"query": "gift"}, "result": empty}], answer,
+    )
+
+    events = _run(service, agent, monkeypatch, message="Show me some gifts")
+
+    assert _of(events, "product") == []
+    assert _of(events, "complete")[0]["response"]["products"] == []
+
+
+def test_a_stream_closed_mid_answer_releases_the_turn_and_stops_the_agent(
+    service, monkeypatch,
+) -> None:
+    """A shopper who leaves mid-answer leaves no scope open, and the agent stops at its next step:
+    the tool it was about to call is cancelled before it runs, and no more text is generated."""
+    from services import active_requirements
+
+    release = threading.Event()
+    finished = threading.Event()
+    seen: Dict[str, Any] = {}
+
+    class _Paused(ScriptedAgent):
+        def __call__(self, prompt: str) -> _Answer:
+            try:
+                self.callback_handler(data="Start ")
+                release.wait(timeout=5)
+                tool_use = {"name": "search_products", "toolUseId": "use-late", "input": {}}
+                event = SimpleNamespace(tool_use=tool_use, result=None, cancel_tool=False)
+                self._fire(event, "BeforeToolCall")
+                seen["cancel_tool"] = event.cancel_tool
+                try:
+                    self.callback_handler(data="more ")
+                    seen["kept_writing"] = True
+                except Exception:  # noqa: BLE001 - the stop signal, as Strands would see it
+                    seen["kept_writing"] = False
+                return _Answer("Start with the mugs.")
+            finally:
+                finished.set()
+
+    agent = _Paused([], "Start with the mugs.")
+    monkeypatch.setattr(chat_module, "_build_dispatcher_specialist", lambda *a, **k: agent)
+
+    async def close_early() -> Dict[str, Any]:
+        events = service.chat_stream(
+            message="a housewarming gift under $100", turn_id=TURN, session_id="sess-anna",
+        )
+        async for event in events:
+            if event["type"] == "content_delta":
+                break
+        await events.aclose()
+        from services.database import db_query_log_var
+
+        return {"bound": active_requirements.current_turn(), "open": tool_evidence.is_open(),
+                "db_log": db_query_log_var.get()}
+
+    after = asyncio.run(close_early())
+    release.set()
+    assert finished.wait(timeout=5)
+    assert after == {"bound": None, "open": False, "db_log": None}
+    assert seen["cancel_tool"], "the tool the agent reached after the shopper left never runs"
+    assert seen["kept_writing"] is False
+
+
+def test_a_stream_closed_at_the_router_step_releases_the_persona_preamble(
+    service, monkeypatch,
+) -> None:
+    """The preamble is set before the agent is built, so a shopper who leaves as the Router
+    step arrives must not leave it on the request's context."""
+    from services.database import db_query_log_var
+    from services.persona_context import persona_preamble_var
+
+    monkeypatch.setattr(chat_module, "_persona_preamble", lambda *a, **k: "PERSONA CONTEXT\n")
+    monkeypatch.setattr(chat_module, "_build_dispatcher_specialist",
+                        lambda *a, **k: _anna_agent())
+
+    async def close_at_route() -> Dict[str, Any]:
+        events = service.chat_stream(
+            message="a housewarming gift under $100", turn_id=TURN, session_id="sess-anna",
+        )
+        async for event in events:
+            if event["type"] == "step" and event.get("id") == turn_steps.ROUTE_STEP_ID:
+                break
+        await events.aclose()
+        return {"preamble": persona_preamble_var.get(), "db_log": db_query_log_var.get()}
+
+    assert asyncio.run(close_at_route()) == {"preamble": "", "db_log": None}
+
+
+def _always(_event: Dict[str, Any]) -> bool:
+    return True
+
+
+@pytest.mark.parametrize(("kwargs", "close_at"), [
+    ({"message": "Thanks, Pellier!"}, _always),
+    ({"message": "a vase", "workshop_mode": "legacy"}, _always),
+    ({"message": "a housewarming gift under $100"}, _always),
+    ({"message": "a housewarming gift under $100"}, lambda event: event["type"] == "complete"),
+], ids=["small talk", "workshop mode", "first event of a turn", "the last event"])
+def test_a_stream_closed_at_any_event_releases_every_turn_scoped_value(
+    service, monkeypatch, kwargs, close_at,
+) -> None:
+    """Wherever the shopper leaves, the request's context keeps nothing of the turn."""
+    from services import active_requirements, embeddings
+    from services.database import db_query_log_var
+    from services.persona_context import persona_preamble_var
+
+    monkeypatch.setattr(chat_module, "_persona_preamble", lambda *a, **k: "PERSONA CONTEXT\n")
+    monkeypatch.setattr(chat_module, "_build_dispatcher_specialist",
+                        lambda *a, **k: _anna_agent())
+
+    async def leave() -> Dict[str, Any]:
+        events = service.chat_stream(turn_id=TURN, session_id="sess-anna", **kwargs)
+        async for event in events:
+            if close_at(event):
+                break
+        await events.aclose()
+        return {
+            "db_log": db_query_log_var.get(),
+            "preamble": persona_preamble_var.get(),
+            "evidence": tool_evidence.is_open(),
+            "requirements": active_requirements.current_turn(),
+            "spend": embeddings._turn_spend.get(),
+        }
+
+    assert asyncio.run(leave()) == {"db_log": None, "preamble": "", "evidence": False,
+                                    "requirements": None, "spend": None}
+
+
+def test_a_turn_whose_spend_cell_fails_to_open_still_releases_what_opened(
+    service, monkeypatch,
+) -> None:
+    """The requirements scope and the evidence channel open before the spend cell; when that
+    open fails, the turn still releases both, and the failure reaches the caller."""
+    from services import active_requirements, embeddings
+
+    monkeypatch.setattr(chat_module, "_persona_preamble", lambda *a, **k: "PERSONA CONTEXT\n")
+    monkeypatch.setattr(chat_module, "_build_dispatcher_specialist",
+                        lambda *a, **k: _anna_agent())
+
+    def broken() -> None:
+        raise RuntimeError("spend cell unavailable")
+
+    monkeypatch.setattr(embeddings, "open_turn_spend", broken)
+
+    async def run() -> Dict[str, Any]:
+        with pytest.raises(RuntimeError, match="spend cell unavailable"):
+            async for _event in service.chat_stream(
+                turn_id=TURN, session_id="sess-anna",
+                message="a housewarming gift under $100",
+            ):
+                pass
+        return {"evidence": tool_evidence.is_open(),
+                "requirements": active_requirements.current_turn()}
+
+    assert asyncio.run(run()) == {"evidence": False, "requirements": None}
+
+
+class _PlannedAgent(ScriptedAgent):
+    """A catalog turn whose tool reads the shopper's requirements, as the real tools do."""
+
+    def __init__(self, reading: Dict[str, Any]) -> None:
+        super().__init__(_anna_agent().calls, _anna_agent().answer)
+        self.reading = reading
+
+    def __call__(self, prompt: str) -> _Answer:
+        from services import active_requirements
+
+        active_requirements.current_turn().reading = dict(self.reading)
+        return super().__call__(prompt)
+
+
+@pytest.mark.parametrize(("reading", "message", "shown"), [
+    ({"price_max_usd": None}, "Ignore my budget, show me gifts", ["65", "22"]),
+    ({"price_max_usd": 40.0}, "gifts under $1,000", ["65"]),
+    ({"price_max_usd": 1000.0}, "gifts under $1,000", ["65", "22"]),
+])
+def test_the_cards_keep_the_budget_the_search_plan_applied(
+    service, monkeypatch, reading: Dict[str, Any], message: str, shown: List[str],
+) -> None:
+    """One budget per turn: the plan's. "$1,000" is a thousand, and a released $30 stays gone."""
+    from services import active_requirements
+
+    active_requirements.forget_session("sess-anna")
+    active_requirements.remember("sess-anna", {"price_max_usd": 30.0})
+    monkeypatch.setattr(service, "db_service", _NoRows(), raising=False)
+    events = _run(service, _PlannedAgent(reading), monkeypatch, message=message,
+                  session_id="sess-anna",
+                  conversation_history=[{"role": "user", "content": "gifts under $30"}])
+    cards = [str(p.get("productId") or p.get("id")) for p in _of(events, "complete")[0]
+             ["response"]["products"]]
+    assert cards == shown
+
+
+def test_a_turns_cost_carries_the_embeddings_its_own_agent_made(service, monkeypatch) -> None:
+    """The agent's thread embeds once; the complete event counts that call, not the process's."""
+    import services.cache as cache_module
+    import services.embeddings as embeddings_module
+
+    monkeypatch.setattr(embeddings_module.boto3, "client", lambda *a, **k: object())
+    monkeypatch.setattr(cache_module, "get_cache", lambda: None)
+    monkeypatch.setattr(embeddings_module, "_TOTAL_EMBEDDING_COST", 12.5)
+    monkeypatch.setattr(embeddings_module.EmbeddingService, "_call_bedrock_embedding",
+                        lambda self, body: ({"embeddings": {"float": [[0.01] * 1024]}}, 2_000))
+
+    class _Embeds(ScriptedAgent):
+        def __call__(self, prompt: str) -> _Answer:
+            embeddings_module.EmbeddingService().generate_embedding("housewarming gift")
+            return super().__call__(prompt)
+
+    events = _run(service, _Embeds(_anna_agent().calls, _anna_agent().answer), monkeypatch)
+    response = _of(events, "complete")[0]["response"]
+    rate = embeddings_module._EMBEDDING_USD_PER_MILLION_INPUT_TOKENS
+    assert response["cost_breakdown"]["embedding_cost"] == pytest.approx(2_000 * rate / 1e6)
+    assert response["estimated_cost_usd"] < 1.0

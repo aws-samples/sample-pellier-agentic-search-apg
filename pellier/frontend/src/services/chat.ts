@@ -24,6 +24,19 @@ export type ChatErrorCode = (typeof CHAT_ERROR_CODES)[number]
 
 const CHAT_ERROR_CODE_SET = new Set<string>(CHAT_ERROR_CODES)
 const STREAM_TIMEOUT_MS = 130_000
+// Backend limits (pellier/backend/models/search.py): ChatRequest.conversation_history
+// holds at most 50 entries and ChatMessage.content at most 8000 characters. Anything
+// over either is a 422 on every later turn, so send the newest slice that fits.
+const HISTORY_MAX_ENTRIES = 50
+const HISTORY_CONTENT_MAX_CHARS = 8000
+
+/** Cut to the backend limit, never between the two halves of an emoji's surrogate pair. */
+function capHistoryContent(content: string): string {
+  if (content.length <= HISTORY_CONTENT_MAX_CHARS) return content
+  const lastKept = content.charCodeAt(HISTORY_CONTENT_MAX_CHARS - 1)
+  const endsOnHighSurrogate = lastKept >= 0xd800 && lastKept <= 0xdbff
+  return content.slice(0, HISTORY_CONTENT_MAX_CHARS - (endsOnHighSurrogate ? 1 : 0))
+}
 
 export class ChatServiceError extends Error {
   readonly code: ChatErrorCode
@@ -339,9 +352,9 @@ export async function sendChatMessageStreaming(
       signal: controller.signal,
       body: JSON.stringify({
         message: query,
-        conversation_history: conversationHistory.map(msg => ({
+        conversation_history: conversationHistory.slice(-HISTORY_MAX_ENTRIES).map(msg => ({
           role: msg.role,
-          content: msg.content,
+          content: capHistoryContent(msg.content),
           // Keep the last rendered cards available to the next turn so a
           // reference such as "that pair" retains exact product identity.
           // Backend tools still own any current price or stock answer.

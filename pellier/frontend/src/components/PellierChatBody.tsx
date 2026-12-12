@@ -127,6 +127,16 @@ function PersonaCoverBanner({ persona }: { persona: PersonaSnapshot | null }) {
   )
 }
 
+/** For each message, the content of the nearest user message before it, found in one pass. */
+function questionBeforeEachMessage(messages: AgentChatMessage[]): (string | undefined)[] {
+  let latestQuestion: string | undefined
+  return messages.map((message) => {
+    const question = latestQuestion
+    if (message.role === 'user') latestQuestion = message.content
+    return question
+  })
+}
+
 // ---------------------------------------------------------------------------
 // Body component
 // ---------------------------------------------------------------------------
@@ -144,6 +154,7 @@ export default function PellierChatBody({
 }: PellierChatBodyProps) {
   const reducedMotion = useReducedMotion()
   useClockTick()
+  const precedingUserQueries = useMemo(() => questionBeforeEachMessage(messages), [messages])
   const lastAssistantIndex = (() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i].role === 'assistant') return i
@@ -170,9 +181,7 @@ export default function PellierChatBody({
                 addToCart={addToCart}
                 builderView={builderView}
                 isLastAssistantMessage={index === lastAssistantIndex}
-                precedingUserQuery={
-                  messages.slice(0, index).reverse().find((earlier) => earlier.role === 'user')?.content
-                }
+                precedingUserQuery={precedingUserQueries[index]}
                 onFollowUp={(text) => void sendMessage(text)}
                 onRetry={(text) => void retryMessage(text)}
                 onEditRequest={onEditRequest}

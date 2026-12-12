@@ -122,7 +122,7 @@ export const EXECUTED_REVIEW: OperatorReview = {
  */
 export const DENIED_ON_RELOAD: OperatorReview = {
   ...EXECUTED_REVIEW,
-  assurance: { human: 'CONFIRMED', policy: 'DENY', aurora: 'NOT_REACHED', evidence: 'NO_EXECUTION' },
+  assurance: { human: 'CONFIRMED', policy: 'DENY', aurora: 'NOT_REACHED', evidence: 'POLICY_PROOF' },
   execution: {
     executionTurnId: 'turn-execution-1', idempotencyKey: WRITE_KEY, rail: null,
     notes: { policy: 'The Gateway answered: denied, 2026-10-04 15:04 UTC. AgentCore Policy denied it before the tool ran (forbid policies naming this action just before the call: credit_limit_forbid). tool_audit and store_credits show what ran and what was paid.' },
@@ -139,13 +139,45 @@ export const DENIED_ON_RELOAD: OperatorReview = {
  * The same review re-read after an attempt that wrote nothing and left no
  * stored answer: no credit, no audit row and no last attempt for the key.
  */
+/** The desk refused to send the call, so nothing ran and the key holds no row. */
 export const UNWRITTEN_REVIEW: OperatorReview = {
   ...EXECUTED_REVIEW,
-  assurance: { human: 'CONFIRMED', policy: 'NOT_RECORDED', aurora: 'NOT_REACHED', evidence: 'NO_EXECUTION' },
+  assurance: { human: 'CONFIRMED', policy: 'NOT_EVALUATED', aurora: 'NOT_REACHED', evidence: 'NO_EXECUTION' },
+  execution: {
+    executionTurnId: 'turn-execution-1', idempotencyKey: WRITE_KEY, rail: null,
+    notes: { policy: 'Refused by the desk: missing AGENTCORE_GATEWAY_URL, 2026-10-04 15:04 UTC. The desk sent nothing to the Gateway. tool_audit and store_credits show what ran and what was paid.' },
+    lastAttempt: {
+      outcome: 'refused', at: '2026-10-04T15:04:00+00:00', idempotencyKey: WRITE_KEY, rail: 'refused',
+      policy: 'NOT_EVALUATED', engineMode: null, matchingForbids: [], policyEngineId: null,
+      policyDigest: null, detail: 'missing AGENTCORE_GATEWAY_URL',
+      label: 'Refused by the desk: missing AGENTCORE_GATEWAY_URL',
+    },
+  },
+}
+
+/** An execution began and no answer is stored for it: nothing settles the key. */
+export const NO_ANSWER_STORED_REVIEW: OperatorReview = {
+  ...EXECUTED_REVIEW,
+  assurance: { human: 'CONFIRMED', policy: 'NOT_RECORDED', aurora: 'OUTCOME_UNKNOWN', evidence: 'PENDING' },
   execution: {
     executionTurnId: 'turn-execution-1', idempotencyKey: WRITE_KEY, rail: null,
     notes: { policy: 'No answer from the Gateway is stored for this attempt. The tool_audit and store_credits rows for this key are all the record there is.' },
     lastAttempt: null,
+  },
+}
+
+/** Read while Execute is out: the call is stored as sent, with no answer yet. */
+export const IN_FLIGHT_REVIEW: OperatorReview = {
+  ...EXECUTED_REVIEW,
+  assurance: { human: 'CONFIRMED', policy: 'PENDING', aurora: 'OUTCOME_UNKNOWN', evidence: 'PENDING' },
+  execution: {
+    executionTurnId: 'turn-execution-1', idempotencyKey: WRITE_KEY, rail: null,
+    notes: { policy: 'Sent, no answer stored yet, 2026-10-04 15:04 UTC. No answer had come back when this was read. tool_audit and store_credits show what ran and what was paid.' },
+    lastAttempt: {
+      outcome: 'started', at: '2026-10-04T15:04:00+00:00', idempotencyKey: WRITE_KEY, rail: 'gateway-mcp',
+      policy: 'PENDING', engineMode: 'ENFORCE', matchingForbids: ['credit_limit_forbid'], policyEngineId: 'engine-1',
+      policyDigest: `sha256:${'d'.repeat(64)}`, detail: null, label: 'Sent, no answer stored yet',
+    },
   },
 }
 

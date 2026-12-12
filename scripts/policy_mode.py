@@ -66,6 +66,10 @@ SHIPPED_GATEWAY_MODE = "ENFORCE"
 # reads 4 as "no engine to restore", so the two never look alike.
 EXIT_NO_ENGINE = 4
 
+# Lab 4's rule is the one policy a participant rewrites, so a reset restores its statement too.
+CREDIT_LIMIT_POLICY = "credit_limit"
+_STARTER_CREDIT_LIMIT = _REPO / "workshop" / "starters" / "credit_limit.cedar"
+
 # Mode changes are not guaranteed to be read-your-writes, so a change is
 # confirmed by re-reading rather than by a successful call.
 _VERIFY_ATTEMPTS = 10
@@ -148,6 +152,51 @@ def describe(client: Any, engine_id: str, gateway_id: Optional[str]) -> Dict[str
     return state
 
 
+def _statement_of(policy: Dict[str, Any]) -> str:
+    """The Cedar statement a control-plane policy record carries."""
+    definition = policy.get("definition") or {}
+    return (definition.get("policy") or definition.get("cedar") or {}).get("statement", "")
+
+
+def normalize_statement(statement: str) -> str:
+    """Drop comment lines and collapse whitespace, so a statement compares by its Cedar."""
+    code = re.sub(r"(?m)^\s*//.*$", "", statement)
+    return " ".join(code.split())
+
+
+def starter_statements(project_dir: pathlib.Path) -> Dict[str, str]:
+    """The statement Lab 4's policy ships with, rendered for the project's Gateway.
+
+    Empty when the project does not declare the policy (nothing to restore).
+    """
+    config = json.loads(_project_config(project_dir).read_text())
+    for engine in config.get("policyEngines") or []:
+        if any(p.get("name") == CREDIT_LIMIT_POLICY for p in engine.get("policies") or []):
+            sys.path.insert(0, str(_REPO / "scripts" / "deploy"))
+            from render_agentcore_project import credit_limit_policy, declared_gateway_arn
+
+            policy = credit_limit_policy(
+                gateway_arn=declared_gateway_arn(engine), source=_STARTER_CREDIT_LIMIT
+            )
+            return {CREDIT_LIMIT_POLICY: policy["statement"]}
+    return {}
+
+
+def stale_statements(
+    client: Any, engine_id: str, policy_statements: Dict[str, str]
+) -> List[str]:
+    """Name each policy whose live statement is not the wanted one."""
+    if not policy_statements:
+        return []
+    live = {
+        p["name"]: normalize_statement(_statement_of(p)) for p in _every_policy(client, engine_id)
+    }
+    return [
+        name for name, wanted in policy_statements.items()
+        if live.get(name) != normalize_statement(wanted)
+    ]
+
+
 def _cedar_effect(policy: Dict[str, Any]) -> str:
     """Report whether a policy permits or forbids, for legibility.
 
@@ -155,11 +204,7 @@ def _cedar_effect(policy: Dict[str, Any]) -> str:
     `permit` in LOG_ONLY looks identical to a `permit` in ACTIVE from the
     shopper's side.
     """
-    definition = policy.get("definition") or {}
-    statement = (definition.get("policy") or definition.get("cedar") or {}).get(
-        "statement", ""
-    )
-    stripped = statement.strip().lower()
+    stripped = _statement_of(policy).strip().lower()
     if stripped.startswith("suppressoutput"):
         return "suppressOutput"
     if stripped.startswith("forbid"):
@@ -309,8 +354,9 @@ def verify_live(
     *,
     policy_modes: Optional[Dict[str, str]] = None,
     gateway_mode: Optional[str] = None,
+    policy_statements: Optional[Dict[str, str]] = None,
 ) -> List[str]:
-    """Confirm the live resources match the requested modes.
+    """Confirm the live resources match the requested modes and statements.
 
     A successful deploy is not proof. Mode changes are not guaranteed
     read-your-writes, so the live state is polled until it agrees or the
@@ -331,6 +377,10 @@ def verify_live(
                 problems.append(
                     f"gateway: live={live_gateway!r} wanted={gateway_mode!r}"
                 )
+        problems += [
+            f"{name}: live statement is not the wanted one"
+            for name in stale_statements(client, engine_id, policy_statements or {})
+        ]
         if not problems:
             return []
         time.sleep(_VERIFY_INTERVAL_SECONDS)
@@ -372,13 +422,16 @@ def _restore_shipped(project_dir: pathlib.Path, client: Any, engine_id: str,
     Reset needs this because the declared project and the live resource can
     disagree: a participant who switches a policy to LOG_ONLY during the
     monitor exercise leaves the engine in monitor mode. Restoring the
-    declaration and deploying converges both.
+    declaration and deploying converges both. Lab 4's statement is compared on
+    the live policy, because a deploy that failed earlier leaves the file
+    declaring the starter while the engine still holds the participant's rule.
     """
     declared = read_declared_modes(project_dir)
     policy_modes = {name: SHIPPED_POLICY_MODE for name in declared["policies"]}
     return _apply(
         project_dir, client, engine_id, gateway_id,
         policy_modes=policy_modes, gateway_mode=SHIPPED_GATEWAY_MODE,
+        policy_statements=starter_statements(project_dir),
         label="shipped mode",
     )
 
@@ -391,6 +444,7 @@ def _apply(
     *,
     policy_modes: Optional[Dict[str, str]] = None,
     gateway_mode: Optional[str] = None,
+    policy_statements: Optional[Dict[str, str]] = None,
     label: str = "requested mode",
 ) -> int:
     """Declare, deploy, then verify against the live resources."""
@@ -407,10 +461,13 @@ def _apply(
     changes = declare_modes(
         project_dir, policy_modes=policy_modes, gateway_mode=gateway_mode
     )
-    if changes:
+    stale = stale_statements(client, engine_id, policy_statements or {})
+    if changes or stale:
         print("declared:")
         for change in changes:
             print(f"  {change}")
+        for name in stale:
+            print(f"  policy {name} statement differs from the live policy")
         rc, output = deploy(project_dir)
         if rc != 0:
             print(f"agentcore deploy failed (rc={rc}):", file=sys.stderr)
@@ -422,6 +479,7 @@ def _apply(
     problems = verify_live(
         client, engine_id, gateway_id,
         policy_modes=policy_modes, gateway_mode=gateway_mode,
+        policy_statements=policy_statements,
     )
     if problems:
         print("live resources did not converge:", file=sys.stderr)

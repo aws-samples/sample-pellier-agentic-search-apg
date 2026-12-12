@@ -451,4 +451,49 @@ describe('watching turns sent from the terminal', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(window.location.href).toBe(before)
   })
+
+  describe('history the backend accepts', () => {
+    const thread = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        role: index % 2 === 0 ? ('user' as const) : ('assistant' as const),
+        content: `entry ${index}`,
+        timestamp: new Date(0),
+      }))
+
+    const sentHistory = async (history: ReturnType<typeof thread>) => {
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          'data: {"type":"complete","response":{"response":"ok","products":[]}}\n\n',
+          { status: 200 },
+        ),
+      )
+      const { sendChatMessageStreaming } = await import('./chat')
+      await sendChatMessageStreaming('next', history, vi.fn())
+      const [, init] = fetchMock.mock.calls[0]
+      return JSON.parse(init.body as string).conversation_history as { content: string }[]
+    }
+
+    it.each([[49, 49], [50, 50], [51, 50]])(
+      'sends %i entries as %i, newest last',
+      async (count, expected) => {
+        const sent = await sentHistory(thread(count))
+        expect(sent).toHaveLength(expected)
+        expect(sent.at(-1)?.content).toBe(`entry ${count - 1}`)
+        expect(sent[0].content).toBe(`entry ${count - expected}`)
+      },
+    )
+
+    it('cuts one over-long entry to the backend per-message limit', async () => {
+      const long = { ...thread(1)[0], content: 'x'.repeat(8001) }
+      const sent = await sentHistory([long])
+      expect(sent[0].content).toHaveLength(8000)
+    })
+
+    it('never cuts an emoji in half at the limit', async () => {
+      const long = { ...thread(1)[0], content: `${'x'.repeat(7999)}\u{1F600}tail` }
+      const sent = await sentHistory([long])
+      const content = sent[0].content
+      expect(content).toBe('x'.repeat(7999))
+    })
+  })
 })

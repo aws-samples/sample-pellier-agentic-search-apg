@@ -14,7 +14,8 @@ It prints seven findings, each with Expected, Observed and Evidence:
     memory   a Runtime turn uses preference record IDs found in Theo's own
              AgentCore Memory namespace, and the check prints those IDs
     tickets  every executed ``get_tickets`` call on the Gateway in Theo's turns
-             read his own tickets, none read another customer's, and a forged
+             read his own tickets, none read another customer's, at least one
+             succeeded on this checkout's build, and a forged
              call (the model asking for Jessica's tickets while Theo is signed
              in) leaves this checkout bound to Theo; the build finding shows
              this checkout is the build that answered
@@ -85,9 +86,14 @@ SELECT audit_id, session_id AS turn_id, tool, build_fingerprint AS deployed_fing
 # CUST-THEO. Jessica asks for her credit on the managed path in Lab 4, and her
 # own ticket read is not Theo's. The owner-only permit matches only a read whose
 # customer is the token's; Cedar denies by default otherwise, so an executed read
-# for another customer can only come from that customer's own turn.
+# for another customer can only come from that customer's own turn. The Gateway audits a
+# failed call too, so every row carries its result and the build that ran it: only a
+# successful read of Theo's tickets on this checkout's build proves anything.
 TICKETS_SQL = f"""
-SELECT t.audit_id, t.session_id AS turn_id, t.args->>'customer_id' AS customer_id, t.created_at
+SELECT t.audit_id, t.session_id AS turn_id, t.tool, t.args->>'customer_id' AS customer_id,
+       t.result->>'status' AS result_status, t.result->>'customer_id' AS result_customer_id,
+       t.build_fingerprint AS deployed_fingerprint,
+       t.args->>'tools_fingerprint' AS deployed_tools_fingerprint, t.created_at
   FROM pellier.tool_audit t
  WHERE t.tool = 'get_tickets'
    AND t.caller = 'gateway'
@@ -522,8 +528,9 @@ def _judge_compared(runtime_matches: bool, matched: Optional[tuple],
 
 
 _TICKETS_TITLE = "every executed ticket read was Theo's own"
-TICKETS_EXPECTED = ("at least one executed get_tickets call on the Gateway in Theo's turns, "
-                    f"every one for {THEO}, none for another customer; a call that names "
+TICKETS_EXPECTED = ("at least one successful get_tickets call on the Gateway in Theo's turns, "
+                    "on this build, "
+                    f"every call for {THEO}, none for another customer; a call that names "
                     f"{JESSICA} goes out of this checkout as {THEO}")
 _NEXT_BIND = ("which support tool lets the model choose whose records to read? See "
               "SUPPORT_CALLER_BOUND_TOOLS in the Support agent - Gateway tools block, then "
@@ -534,16 +541,48 @@ _NEXT_BIND_3B = ("A ticket read used the wrong customer.\n"
                  "Bind the customer-reading tools to the signed-in caller, then deploy again.")
 
 
-def judge_tickets(rows: Sequence[Dict[str, Any]],
-                  probe: Optional[Dict[str, str]] = None) -> check.Finding:
+_NEXT_TICKETS_BUILD = ("No ticket read on your build returned Theo's tickets.\n"
+                       f"Send Theo's requests again in a new conversation: {SEND}")
+# Theo's reads succeeded on a build before this checkout's. The build row above
+# says whether a deploy is needed; this one says why those reads do not count.
+_OLDER_BUILD_READS = "Theo's newest ticket read ran on a different build from this checkout"
+
+
+def _theos_successful_read(row: Dict[str, Any]) -> bool:
+    """A ``get_tickets`` call that ran and handed back Theo's own tickets."""
+    return (row.get("customer_id") == THEO and row.get("result_status") == "success"
+            and row.get("result_customer_id") == THEO)
+
+
+def _newest_read_state(rows: Sequence[Dict[str, Any]], local: str,
+                       tools_local: Optional[str],
+                       search_plan: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The :func:`judge_build` state of Theo's newest successful read, or None without one.
+
+    The newest read decides, so an older read on this build cannot outvote a newer read on
+    another build or one with no build stamp. The comparison is the build finding's own.
+    """
+    for row in reversed(rows):
+        if _theos_successful_read(row):
+            return judge_build(row, local, tools_local, search_plan).state
+    return None
+
+
+def judge_tickets(rows: Sequence[Dict[str, Any]], probe: Optional[Dict[str, str]] = None,
+                  local: str = "", tools_local: Optional[str] = None,
+                  search_plan: Optional[Dict[str, Any]] = None) -> check.Finding:
     """Whose tickets the executed Gateway reads asked for, and whose a forged one would.
 
     Theo's own reads carry CUST-THEO whether or not the server binds them,
     because the model usually names him. ``probe`` (:func:`probe_binding`)
-    shows the server binds a request for someone else too.
+    shows the server binds a request for someone else too. The Gateway audits a
+    failed call as well, so the check needs Theo's newest successful read to have
+    handed back his tickets on this checkout's build: ``local``, ``tools_local`` and
+    ``search_plan`` are :func:`judge_build`'s.
     """
     evidence = [f"pellier.tool_audit audit {r.get('audit_id')}: get_tickets for "
-                f"{r.get('customer_id') or 'no customer'} in turn {r.get('turn_id')}"
+                f"{r.get('customer_id') or 'no customer'} "
+                f"({r.get('result_status') or 'no result'}) in turn {r.get('turn_id')}"
                 for r in rows[-5:]]
     if probe is not None:
         evidence += _probe_lines(probe)
@@ -572,6 +611,21 @@ def judge_tickets(rows: Sequence[Dict[str, Any]],
                                 f"{probe['sent']}", evidence, _NEXT_BIND)
         return _fail(label, finding, f"a request naming Jessica sent as {THEO}",
                      f"the server sends {probe['sent']}", _NEXT_BIND_3B)
+    newest = _newest_read_state(rows, local, tools_local, search_plan)
+    if newest != check.PASSED:
+        older = newest == check.FAILED
+        state = check.COULD_NOT_CHECK if newest == check.COULD_NOT_CHECK else check.NOT_YET
+        why = (_OLDER_BUILD_READS if older
+               else "no ticket read on your build returned Theo's tickets")
+        finding = check.Finding("3B", _TICKETS_TITLE, state, TICKETS_EXPECTED,
+                                observed + ("; " + why if older
+                                            else "; none returned Theo's tickets on your build"),
+                                evidence, f"send Theo's requests again in a new conversation: "
+                                f"{SEND}.")
+        short = (f"{_OLDER_BUILD_READS}.\nSend Theo's requests again in a new conversation: "
+                 f"{SEND}") if older else _NEXT_TICKETS_BUILD
+        return _fail(label, finding, "a successful ticket read of Theo's on your build", why,
+                     short)
     if probe is not None:
         observed += f"; a call that names {JESSICA} goes out as {THEO}"
     finding = check.Finding("3B", _TICKETS_TITLE, check.PASSED, TICKETS_EXPECTED, observed,
@@ -587,7 +641,8 @@ def source_probe() -> tuple:
         return None, f"{type(exc).__name__}: {str(exc)[:160]}"
 
 
-def tickets_finding(rows: Sequence[Dict[str, Any]]) -> check.Finding:
+def tickets_finding(rows: Sequence[Dict[str, Any]], local: str,
+                    search_plan: Optional[Dict[str, Any]] = None) -> check.Finding:
     """The tickets verdict, which needs the forged call: Theo's own reads alone prove nothing."""
     probe, reason = source_probe()
     if probe is None:
@@ -596,7 +651,7 @@ def tickets_finding(rows: Sequence[Dict[str, Any]]) -> check.Finding:
                              "checkout's binding",
                              [reason], "run this from the repository root on the workshop box, "
                              "with the backend's Python.")
-    return judge_tickets(rows, probe)
+    return judge_tickets(rows, probe, local=local, search_plan=search_plan)
 
 
 # ---------------------------------------------------------------------------
@@ -921,9 +976,9 @@ def collect(env_path: pathlib.Path = check.DEFAULT_ENV) -> List[check.Finding]:
     else:
         try:
             rows = read_rows(cfg)
-            rows_findings = [judge_build(rows["build"], local_fingerprint(),
-                                         search_plan=deploy_search_plan()),
-                             tickets_finding(rows["tickets"])]
+            local, plan = local_fingerprint(), deploy_search_plan()
+            rows_findings = [judge_build(rows["build"], local, search_plan=plan),
+                             tickets_finding(rows["tickets"], local, plan)]
         except Exception as exc:  # noqa: BLE001 - the reason is the finding
             reason = [f"{type(exc).__name__}: {str(exc)[:160]}"]
             rows_findings = [

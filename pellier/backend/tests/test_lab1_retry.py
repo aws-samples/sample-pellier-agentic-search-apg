@@ -372,6 +372,43 @@ def test_a_check_that_did_not_pass_never_prints_the_lab_1_row(
     assert "proved" not in out and "See it in Pellier" not in out
 
 
+@pytest.mark.parametrize(("given", "complete"), [("passed", True), ("failed", False)])
+def test_a_named_task_1a_result_skips_the_live_probe(
+    given: str, complete: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The deploy's gate has run Task 1A already and names the result, so the live probe,
+    which reaches the database and Bedrock, does not run again."""
+    import lab1_vector
+
+    def probe(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("the live Task 1A probe ran")
+
+    monkeypatch.setattr(lab1_vector, "run", probe)
+    monkeypatch.setenv(lab1.LAB_1A_RESULT_ENV, given)
+    assert lab1.lab_1_complete() is complete
+
+
+@pytest.mark.parametrize("given", [None, "", "maybe"])
+def test_without_a_named_result_task_1b_reads_task_1a_live(
+    given: Optional[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import lab1_vector
+
+    probed: List[int] = []
+
+    def probe(*_args: Any, **_kwargs: Any) -> Any:
+        probed.append(1)
+        return lab1.check.Finding("1A", "t", lab1.check.PASSED, "e", "o", [], ""), []
+
+    monkeypatch.setattr(lab1_vector, "run", probe)
+    if given is None:
+        monkeypatch.delenv(lab1.LAB_1A_RESULT_ENV, raising=False)
+    else:
+        monkeypatch.setenv(lab1.LAB_1A_RESULT_ENV, given)
+    assert lab1.lab_1_complete() is True
+    assert probed == [1]
+
+
 def test_the_lab_1_row_heading_is_green_on_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(lab1.check, "colour_enabled", lambda stream=None: True)
     assert lab1.completion_row(REQUESTED, width=100)[0].startswith("\033[32mWhat you")

@@ -117,3 +117,73 @@ def test_pricing_provenance_is_exposed() -> None:
 def test_no_flat_per_call_cost_constant_remains() -> None:
     """The per-call constant was the bug; it must not come back."""
     assert not hasattr(embeddings_module, "_EMBEDDING_COST_PER_CALL")
+
+
+@pytest.mark.parametrize("usage", [{}, {"total_tokens": 1000}])
+def test_a_turns_cost_adds_its_own_embedding_spend_never_the_processs(
+    monkeypatch: pytest.MonkeyPatch, usage: Dict[str, Any]
+) -> None:
+    """The process total counts every search since start-up; a turn adds only what it spent."""
+    from services.chat import ChatService
+
+    monkeypatch.setenv("PELLIER_LLM_COST_PER_1K_TOKENS_USD", "0.003")
+    monkeypatch.setattr(embeddings_module, "_TOTAL_EMBEDDING_COST", 12.5)
+    tokens, total, breakdown = ChatService._cost_from_agent_execution(
+        {"usage": usage}, "a short answer", embedding_cost=0.0002)
+
+    assert breakdown["embedding_cost"] == 0.0002
+    assert total == pytest.approx(breakdown["llm_cost"] + 0.0002)
+
+
+def test_overlapping_turns_each_count_only_their_own_embeddings(
+    service: EmbeddingService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two shoppers' turns at once: neither is charged the other's embedding calls."""
+    import contextvars
+    import threading
+
+    def fake_call(self: EmbeddingService, request_body: dict) -> Tuple[dict, int]:
+        tokens = 1_000 if "linen" in request_body["texts"][0] else 4_000
+        return ({"embeddings": {"float": [[0.01] * 1024]}}, tokens)
+
+    monkeypatch.setattr(EmbeddingService, "_call_bedrock_embedding", fake_call)
+    spent: Dict[str, float] = {}
+    both_open = threading.Barrier(2)
+
+    def turn(name: str, query: str) -> None:
+        embeddings_module.open_turn_spend()
+        both_open.wait(timeout=5)
+        service.generate_embedding(query)
+        both_open.wait(timeout=5)
+        spent[name] = embeddings_module.turn_spend_usd()
+
+    threads = [threading.Thread(target=contextvars.copy_context().run, args=(turn, name, query))
+               for name, query in (("anna", "linen shirt"), ("marco", "a warm wool coat"))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+
+    rate = embeddings_module._EMBEDDING_USD_PER_MILLION_INPUT_TOKENS
+    assert spent == {"anna": pytest.approx(1_000 * rate / 1e6),
+                     "marco": pytest.approx(4_000 * rate / 1e6)}
+    assert get_cache_stats()["total_embedding_cost_usd"] == pytest.approx(5_000 * rate / 1e6)
+
+
+def test_a_cache_hit_adds_nothing_to_the_turn(
+    service: EmbeddingService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import services.cache as cache_module
+
+    class _Hit:
+        def get(self, *args: Any) -> List[float]:
+            return [0.01] * 1024
+
+    monkeypatch.setattr(cache_module, "get_cache", lambda: _Hit())
+    _stub_bedrock(monkeypatch, tokens=1_000)
+    token = embeddings_module.open_turn_spend()
+    try:
+        service.generate_embedding("linen shirt")
+        assert embeddings_module.turn_spend_usd() == 0.0
+    finally:
+        embeddings_module.close_turn_spend(token)

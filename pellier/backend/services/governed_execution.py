@@ -38,7 +38,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 # The write key is derived in ``store_tools``; ``pellier.give_store_credit``
 # recomputes it and admits a write only under the key of the approved review.
@@ -72,6 +72,8 @@ POLICY_ALLOW = "ALLOW"
 POLICY_DENY = "DENY"
 POLICY_EVALUATION_INCOMPLETE = "EVALUATION_INCOMPLETE"
 POLICY_NOT_EVALUATED = "NOT_EVALUATED"
+# Sent and not yet answered: the call is out, and no verdict is stored.
+POLICY_PENDING = "PENDING"
 
 # Aurora axis.
 AURORA_PERMITTED = "PERMITTED"
@@ -262,39 +264,50 @@ async def claim_execution_turn(db: Any, review_id: int) -> str:
 # The Lambda records the ``idempotency_key`` it was called with inside the audit
 # row's arguments, and the in-process writer does the same, so one key joins
 # both tables with no timestamp heuristic.
-_AUDIT_FOR_KEY = """
-SELECT audit_id, caller, created_at,
-       result->>'status' AS status, result->>'idempotent_replay' AS replay,
-       result
-  FROM pellier.tool_audit
- WHERE tool = 'give_store_credit'
-   AND args->>'idempotency_key' = %s
- ORDER BY audit_id
+# One statement reads both tables for every key. Credits and audits are
+# aggregated separately, each to one row per key, before they are joined, so a
+# key with two audit rows and one credit still reports one credit. The applied
+# test is ``applied_receipt``'s rule in SQL: status success, not a replay.
+_EVIDENCE_FOR_KEYS = """
+WITH wanted AS (
+    SELECT DISTINCT k AS idempotency_key FROM unnest(%s::text[]) AS k
+),
+credits AS (
+    SELECT c.idempotency_key,
+           array_agg(c.credit_id ORDER BY c.credit_id) AS credit_ids,
+           (array_agg(c.amount_cents ORDER BY c.credit_id))[1] AS amount_cents
+      FROM pellier.store_credits c
+     WHERE c.idempotency_key = ANY(%s::text[])
+     GROUP BY c.idempotency_key
+),
+audits AS (
+    SELECT a.args->>'idempotency_key' AS idempotency_key,
+           array_agg(a.audit_id ORDER BY a.audit_id) AS audit_ids,
+           array_agg(a.audit_id ORDER BY a.audit_id) FILTER (
+               WHERE a.result->>'status' = 'success'
+                 AND lower(coalesce(a.result->>'idempotent_replay', '')) <> 'true'
+           ) AS applied_ids,
+           (array_agg(a.caller ORDER BY a.audit_id) FILTER (
+               WHERE a.result->>'status' = 'success'
+                 AND lower(coalesce(a.result->>'idempotent_replay', '')) <> 'true'
+           ))[1] AS applied_caller,
+           (array_agg(a.caller ORDER BY a.audit_id))[1] AS first_caller,
+           (array_agg(a.result ORDER BY a.audit_id DESC))[1] AS last_result
+      FROM pellier.tool_audit a
+     WHERE a.tool = 'give_store_credit'
+       AND a.args->>'idempotency_key' = ANY(%s::text[])
+     GROUP BY a.args->>'idempotency_key'
+)
+SELECT w.idempotency_key, c.credit_ids, c.amount_cents,
+       a.audit_ids, a.applied_ids, a.applied_caller, a.first_caller, a.last_result
+  FROM wanted w
+  LEFT JOIN credits c ON c.idempotency_key = w.idempotency_key
+  LEFT JOIN audits a ON a.idempotency_key = w.idempotency_key
 """
 
-_CREDITS_FOR_KEY = """
-SELECT credit_id, customer_id, amount_cents, reason, issued_by, created_at
-  FROM pellier.store_credits
- WHERE idempotency_key = %s
- ORDER BY credit_id
-"""
 
-
-async def evidence_for_key(db: Any, idempotency_key: str) -> Dict[str, Any]:
-    """The ``store_credits`` and ``tool_audit`` rows for one write key.
-
-    This is Lab 4's count: one credit and one audit row that applied it
-    after an executed credit, both still one after a retry, and zero of each
-    for a key Cedar refused. Both rails also leave a row for an attempt that
-    failed or was refused before a later one applied, so ``auditRows`` counts
-    every row and ``appliedAuditRows`` the one that wrote the credit. Read
-    from the tables, never inferred from the response.
-
-    Never raises: an unreadable table reports itself rather than a zero that
-    would read as a keyed-absence proof.
-    """
-    key = str(idempotency_key or "")
-    record: Dict[str, Any] = {
+def _empty_record(key: str, readable: bool) -> Dict[str, Any]:
+    return {
         "idempotencyKey": key,
         "creditRows": 0,
         "creditIds": [],
@@ -309,31 +322,68 @@ async def evidence_for_key(db: Any, idempotency_key: str) -> Dict[str, Any]:
         # The newest audit row's stored tool envelope, so a reload classifies the
         # Aurora axis with the same classifier the live execution used.
         "lastResult": {},
-        "readable": True,
+        "readable": readable,
     }
-    if not key:
-        record["readable"] = False
-        return record
-    try:
-        credits = [dict(r) for r in (await db.fetch_all(_CREDITS_FOR_KEY, key) or [])]
-        audits = [dict(r) for r in (await db.fetch_all(_AUDIT_FOR_KEY, key) or [])]
-    except Exception as exc:  # noqa: BLE001 - absence must never be invented
-        logger.warning("evidence read failed for key %s: %s", key, exc)
-        record["readable"] = False
-        return record
-    record["creditRows"] = len(credits)
-    record["creditIds"] = [int(c["credit_id"]) for c in credits if c.get("credit_id") is not None]
-    record["amountCents"] = int(credits[0]["amount_cents"]) if credits else None
-    applied = [a for a in audits if applied_receipt(a.get("status"), a.get("replay"))]
-    record["auditRows"] = len(audits)
-    record["auditIds"] = [int(a["audit_id"]) for a in audits if a.get("audit_id") is not None]
-    record["appliedAuditRows"] = len(applied)
-    record["appliedAuditIds"] = [int(a["audit_id"]) for a in applied if a.get("audit_id") is not None]
-    first = (applied or audits)[:1]
-    record["auditCaller"] = (str(first[0].get("caller") or "") or None) if first else None
-    stored = audits[-1].get("result") if audits else None
+
+
+def _record_from_row(key: str, row: Dict[str, Any]) -> Dict[str, Any]:
+    record = _empty_record(key, True)
+    credit_ids = [int(i) for i in (row.get("credit_ids") or []) if i is not None]
+    audit_ids = [int(i) for i in (row.get("audit_ids") or []) if i is not None]
+    applied_ids = [int(i) for i in (row.get("applied_ids") or []) if i is not None]
+    record["creditRows"] = len(credit_ids)
+    record["creditIds"] = credit_ids
+    amount = row.get("amount_cents")
+    record["amountCents"] = int(amount) if credit_ids and amount is not None else None
+    record["auditRows"] = len(audit_ids)
+    record["auditIds"] = audit_ids
+    record["appliedAuditRows"] = len(applied_ids)
+    record["appliedAuditIds"] = applied_ids
+    caller = row.get("applied_caller") if applied_ids else row.get("first_caller")
+    record["auditCaller"] = (str(caller or "") or None) if audit_ids else None
+    stored = row.get("last_result")
     record["lastResult"] = stored if isinstance(stored, dict) else {}
     return record
+
+
+async def evidence_for_keys(db: Any, idempotency_keys: Iterable[str]) -> Dict[str, Dict[str, Any]]:
+    """The ``store_credits`` and ``tool_audit`` rows for many write keys, in one statement.
+
+    This is Lab 4's count: one credit and one audit row that applied it
+    after an executed credit, both still one after a retry, and zero of each
+    for a key Cedar refused. Both rails also leave a row for an attempt that
+    failed or was refused before a later one applied, so ``auditRows`` counts
+    every row and ``appliedAuditRows`` the one that wrote the credit. Read
+    from the tables, never inferred from the response.
+
+    Returns one record per distinct key. A key with no rows gets a readable
+    zero record. An empty key is never read and reports ``readable`` False.
+    Never raises: an unreadable read marks every key unreadable rather than
+    reporting zeros that would read as a keyed-absence proof.
+    """
+    keys = list(dict.fromkeys(str(k or "") for k in idempotency_keys))
+    records = {k: _empty_record(k, bool(k)) for k in keys}
+    real = [k for k in keys if k]
+    if not real:
+        return records
+    try:
+        rows = await db.fetch_all(_EVIDENCE_FOR_KEYS, real, real, real) or []
+        found = {str(r["idempotency_key"]): dict(r) for r in rows}
+    except Exception as exc:  # noqa: BLE001 - absence must never be invented
+        logger.warning("evidence read failed for %d key(s): %s", len(real), exc)
+        for k in real:
+            records[k] = _empty_record(k, False)
+        return records
+    for k in real:
+        if k in found:
+            records[k] = _record_from_row(k, found[k])
+    return records
+
+
+async def evidence_for_key(db: Any, idempotency_key: str) -> Dict[str, Any]:
+    """The durable record for one write key; see :func:`evidence_for_keys`."""
+    key = str(idempotency_key or "")
+    return (await evidence_for_keys(db, [key]))[key]
 
 
 def applied_receipt(status: Any, replay: Any) -> bool:
@@ -354,6 +404,7 @@ ATTEMPT_ALLOWED = "allowed"  # the call got past authorization and the tool ran
 ATTEMPT_DENIED = "denied"    # AgentCore Policy denied it before the tool ran
 ATTEMPT_REFUSED = "refused"  # the desk sent nothing: the governed rail was not ready
 ATTEMPT_FAILED = "failed"    # the call did not complete, so no answer came back
+ATTEMPT_STARTED = "started"  # the desk sent the call; no answer is stored yet
 
 _ATTEMPT_DETAIL_LIMIT = 500
 
@@ -420,6 +471,7 @@ _ATTEMPT_SENTENCES = {
     ATTEMPT_DENIED: "AgentCore Policy denied it before the tool ran",
     ATTEMPT_REFUSED: "The desk sent nothing to the Gateway",
     ATTEMPT_FAILED: "No verdict came back",
+    ATTEMPT_STARTED: "No answer had come back when this was read",
 }
 
 
@@ -431,6 +483,8 @@ def attempt_label(attempt: Mapping[str, Any]) -> str:
         return f"Refused by the desk: {detail or 'the governed rail was not ready'}"
     if outcome == ATTEMPT_FAILED:
         return f"The call failed: {detail or 'no answer came back'}"
+    if outcome == ATTEMPT_STARTED:
+        return "Sent, no answer stored yet"
     if attempt.get("rail") == RAIL_IN_PROCESS:
         return "Ran in process"
     if attempt.get("rail") == RAIL_GATEWAY and outcome in (ATTEMPT_ALLOWED, ATTEMPT_DENIED):
@@ -745,31 +799,90 @@ def classify_aurora(result: Mapping[str, Any]) -> tuple[str, str]:
     return AURORA_NOT_REACHED, str(result.get("message") or "The write did not run.")
 
 
-def classify_evidence_for(policy: str, aurora: str, result: Mapping[str, Any]) -> str:
-    """The evidence axis names what artifact exists, never what we hoped for."""
-    if policy == POLICY_DENY:
-        # The tool was never entered, so there is no `tool_audit` row and no
-        # credit. The Gateway's decision is the artifact; Aurora holds only the
-        # absence of rows for the key.
-        return EVIDENCE_POLICY_PROOF
-    if str(result.get("denied_by") or "") in WRITE_GUARDS:
-        # The tool WAS entered and refused, and both rails leave one attempt row
-        # on the ledger for that (the Lambda's independent receipt, the
-        # in-process writer's row). The artifact is the attempt, not an absence,
-        # so the axis reads the same whichever rail refused.
-        return EVIDENCE_ATTEMPT_RECEIPT
-    if aurora == AURORA_DENIED:
-        return EVIDENCE_ATTEMPT_RECEIPT
-    if aurora == AURORA_OUTCOME_UNKNOWN:
-        return EVIDENCE_ATTEMPT_RECEIPT
-    if aurora == AURORA_PERMITTED and str(result.get("status")) in (
-        "success",
-        "idempotency_conflict",
-    ):
-        return EVIDENCE_RECEIPTED
-    if aurora == AURORA_NOT_REACHED:
-        return EVIDENCE_NO_EXECUTION
-    return EVIDENCE_PENDING
+# Answers that settle a key with no rows: the tool was never entered, or the
+# desk sent nothing. Any other answer, or none, leaves an empty key unknown.
+_SETTLED_WITHOUT_ROWS = {
+    ATTEMPT_DENIED: (AURORA_NOT_REACHED, EVIDENCE_POLICY_PROOF),
+    ATTEMPT_REFUSED: (AURORA_NOT_REACHED, EVIDENCE_NO_EXECUTION),
+}
+# A call still out, or one whose answer was lost, may yet commit.
+_UNSETTLED = frozenset({ATTEMPT_STARTED, ATTEMPT_FAILED})
+
+_RECORD_NOTES = {
+    EVIDENCE_RECEIPTED: "A store_credits row for this key is in Aurora, with the "
+                        "tool_audit row that applied it.",
+    EVIDENCE_RECEIPT_MISSING: "A store_credits row for this key is in Aurora, and no "
+                              "tool_audit row records the call that wrote it.",
+    EVIDENCE_PENDING: "No row for this key settles it yet. The call may still commit, and a "
+                      "retry under the same key applies nothing twice.",
+}
+_UNREADABLE_NOTE = "The tables could not be read, so no outcome is claimed."
+_CREDIT_MISSING_NOTE = (
+    "The tool's answer reports this credit as applied, and no store_credits row for "
+    "this key is in Aurora, so no outcome is claimed."
+)
+
+
+def _attempts_only(
+    record: Mapping[str, Any], live_result: Optional[Mapping[str, Any]],
+) -> tuple[str, Optional[str]]:
+    """The Aurora axis, and why, from attempt rows when no credit row exists.
+
+    The newest row's stored envelope says why, else the live one. A success
+    envelope contradicts the missing credit row, and the tables win: unknown.
+    """
+    envelope = record.get("lastResult") or live_result or {}
+    if not envelope:
+        return AURORA_OUTCOME_UNKNOWN, None
+    aurora, note = classify_aurora(envelope)
+    if aurora == AURORA_PERMITTED:
+        return AURORA_OUTCOME_UNKNOWN, _CREDIT_MISSING_NOTE
+    return aurora, note
+
+
+def reconcile_outcome(
+    attempt_outcome: Optional[str],
+    record: Mapping[str, Any],
+    live_result: Optional[Mapping[str, Any]] = None,
+) -> tuple[str, str]:
+    """The Aurora and evidence axes for one write key, on Execute and on every reload.
+
+    The tables decide, and an answer decides only what the tables cannot:
+
+      1. unreadable tables are unknown, never a zero;
+      2. a credit row means Aurora applied the write: RECEIPTED with the audit
+         row that applied it, else RECEIPT_MISSING;
+      3. with no credit, a call still out, a lost answer or no stored answer may
+         still commit, so the key is unknown;
+      4. attempt rows alone: the newest row's stored envelope says why, else the
+         live one, and a success envelope with no credit row is unknown;
+      5. no rows prove nothing was written only after an authoritative refusal:
+         a policy DENY, or the desk sending nothing. An answer that ran yet left
+         no row has not committed yet, or lost its row: unknown.
+
+    ``attempt_outcome`` is the last attempt's outcome (``ATTEMPT_*``), the one
+    just stored on Execute or the stored one on a reload.
+    """
+    if not record.get("readable"):
+        return AURORA_OUTCOME_UNKNOWN, EVIDENCE_PENDING
+    if record.get("creditRows"):
+        receipted = bool(record.get("appliedAuditRows"))
+        return AURORA_PERMITTED, EVIDENCE_RECEIPTED if receipted else EVIDENCE_RECEIPT_MISSING
+    if attempt_outcome is None or attempt_outcome in _UNSETTLED:
+        return AURORA_OUTCOME_UNKNOWN, EVIDENCE_PENDING
+    if record.get("auditRows"):
+        return _attempts_only(record, live_result)[0], EVIDENCE_ATTEMPT_RECEIPT
+    return _SETTLED_WITHOUT_ROWS.get(
+        str(attempt_outcome), (AURORA_OUTCOME_UNKNOWN, EVIDENCE_PENDING))
+
+
+def record_note(record: Mapping[str, Any], evidence: str) -> Optional[str]:
+    """Why the tables read as they do, when they, not the live answer, set the Aurora axis."""
+    if not record.get("readable"):
+        return _UNREADABLE_NOTE
+    if evidence == EVIDENCE_ATTEMPT_RECEIPT and record.get("lastResult"):
+        return _attempts_only(record, None)[1]
+    return _RECORD_NOTES.get(evidence)
 
 
 # ---------------------------------------------------------------------------
@@ -1072,10 +1185,12 @@ async def execute_confirmed_review(
       3. derive the deterministic write key;
       4. select the rail, and REFUSE when the governed format requires the
          managed rail and cannot have it;
-      5. invoke the governed rail, and store its answer on the review
-         (``approvals.last_attempt``), refusals and failures included;
-      6. classify policy, Aurora, and evidence from what actually happened;
-      7. read the durable record for the key.
+      5. store the attempt as sent, invoke the governed rail, and store its
+         answer on the review (``approvals.last_attempt``), refusals and
+         failures included;
+      6. classify policy from the answer;
+      7. read the durable record for the key, and reconcile Aurora and
+         evidence from it (``reconcile_outcome``, the reload's function too).
 
     Nothing in that sequence reads an action parameter from a caller. A retry
     is a replay: the same key returns the first credit.
@@ -1112,6 +1227,9 @@ async def execute_confirmed_review(
         ))
         raise GovernedRailUnavailable(selection.missing, reason=selection.refusal_reason)
 
+    # Stored before the call, so a reload while it is out reads it as unanswered
+    # rather than as the previous attempt's answer.
+    await record_last_attempt(db, review_id, attempt(ATTEMPT_STARTED, policy=POLICY_PENDING))
     try:
         policy, result, notes = await _invoke_rail(
             db, rail, tool=tool, args=args, idempotency_key=idempotency_key,
@@ -1126,14 +1244,17 @@ async def execute_confirmed_review(
         ))
         raise
 
+    answered = ATTEMPT_DENIED if policy == POLICY_DENY else ATTEMPT_ALLOWED
     await record_last_attempt(db, review_id, attempt(
-        ATTEMPT_DENIED if policy == POLICY_DENY else ATTEMPT_ALLOWED,
-        policy=policy, detail=result.get("gateway_message"),
+        answered, policy=policy, detail=result.get("gateway_message"),
     ))
 
-    aurora, aurora_note = _classify_aurora_axis(policy, result)
-    notes["aurora"] = aurora_note
-    evidence = classify_evidence_for(policy, aurora, result)
+    # The live answer, then the tables: one reconciliation, the one a reload uses.
+    live_aurora, aurora_note = _classify_aurora_axis(policy, result)
+    record = await evidence_for_key(db, idempotency_key)
+    aurora, evidence = reconcile_outcome(answered, record, result)
+    notes["aurora"] = aurora_note if aurora == live_aurora and record.get("readable") else (
+        record_note(record, evidence) or aurora_note)
 
     return ExecutionOutcome(
         rail=rail,
@@ -1146,7 +1267,7 @@ async def execute_confirmed_review(
         tool=tool,
         result=dict(result),
         notes=notes,
-        record=await evidence_for_key(db, idempotency_key),
+        record=record,
     )
 
 

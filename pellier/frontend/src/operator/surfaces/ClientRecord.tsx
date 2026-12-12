@@ -18,6 +18,7 @@ import {
 import { imageSrc } from '../../utils/assetPath'
 import { useTourChapter } from '../../components/tourChapters'
 import ClientAvatar from '../components/ClientAvatar'
+import { reviewOutcome } from './ReviewQueue'
 import CopyValue from '../components/CopyValue'
 import OperatorSignInAction from '../components/OperatorSignInAction'
 import OperatorState, { describeOperatorError } from '../components/OperatorState'
@@ -28,7 +29,6 @@ import { ReviewQueueContext } from '../hooks/useReviewQueue'
 import InvestigationSteps from '../investigation/InvestigationSteps'
 import { shortDate } from './ClientBook'
 import { requestOutcome } from './ReviewQueue'
-import { WAITING_TAG } from '../vocabulary'
 
 function ticketTone(status: string): 'good' | 'blocked' | 'pending' {
   if (status === 'open' || status === 'pending') return 'pending'
@@ -54,24 +54,6 @@ export function activeReview(reviews: OperatorReview[]): OperatorReview | null {
   return pool.find(r => r.humanState === 'confirmation_required') ?? pool[0] ?? null
 }
 
-function reviewTone(review: OperatorReview): { tone: 'good' | 'blocked' | 'pending'; word: string; pulse: boolean } {
-  if (review.humanState === 'declined') return { tone: 'blocked', word: 'Declined', pulse: false }
-  if (review.humanState === 'confirmed') {
-    if (review.assurance.aurora === 'PERMITTED' && review.assurance.evidence === 'RECEIPTED') {
-      return { tone: 'good', word: 'Credited', pulse: false }
-    }
-    if (review.assurance.aurora === 'PERMITTED' && review.assurance.evidence === 'RECEIPT_MISSING') {
-      return { tone: 'pending', word: 'Credited, receipt missing', pulse: false }
-    }
-    if (review.assurance.policy === 'DENY') return { tone: 'blocked', word: 'Denied by policy', pulse: false }
-    if (review.assurance.evidence === 'NO_EXECUTION') {
-      return { tone: 'blocked', word: 'Not written', pulse: false }
-    }
-    return { tone: 'good', word: 'Approved', pulse: false }
-  }
-  return { tone: 'pending', word: WAITING_TAG, pulse: true }
-}
-
 const OrderThumb: React.FC<{ src: string; name: string }> = ({ src, name }) => {
   const [failed, setFailed] = useState(false)
   const resolved = imageSrc(src)
@@ -88,6 +70,8 @@ const ClientRecordPage: React.FC = () => {
   const [retry, setRetry] = useState(0)
   const investigation = useInvestigation(customerId)
   const followed = record ? activeReview(record.reviews) : null
+  // The queue's own reading of the review, so both surfaces say the same thing.
+  const outcome = followed ? reviewOutcome(followed) : null
   const reviewId = investigation.answer?.proposal?.reviewId ?? followed?.reviewId ?? null
   const review = useReview(reviewId)
   const refreshQueue = useContext(ReviewQueueContext)?.refresh
@@ -283,9 +267,9 @@ const ClientRecordPage: React.FC = () => {
               </tbody>
             </table>
           )}
-          {followed ? (
+          {followed && outcome ? (
             <p className="op-review-line" data-testid="operator-record-review">
-              <StatusTag tone={reviewTone(followed).tone} pulse={reviewTone(followed).pulse}>{reviewTone(followed).word}</StatusTag>
+              <StatusTag tone={outcome.tone} pulse={outcome.pulse}>{outcome.word}</StatusTag>
               <span>${followed.amount} store credit, {followed.reason}</span>
               <Link to={`/operator/reviews/${followed.reviewId}`} className="op-link">Open the review</Link>
             </p>

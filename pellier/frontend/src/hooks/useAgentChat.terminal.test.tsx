@@ -113,7 +113,7 @@ describe('turns sent from the terminal', () => {
     expect(answer.steps?.map(step => [step.id, step.status, step.finding])).toEqual([
       ['route', 'done', 'Sent to the Catalog agent: gift']])
     expect(reported.map(event => event.type)).toEqual(['start', 'status', 'step', 'end'])
-    expect(reported[0]).toEqual({ type: 'start', query: QUESTION })
+    expect(reported[0]).toEqual({ type: 'start', query: QUESTION, turnId: TURN })
   })
 
   it('starts a replayed turn over instead of doubling its answer', async () => {
@@ -159,8 +159,8 @@ describe('turns sent from the terminal', () => {
     await waitFor(() => expect(watches.length).toBeGreaterThan(0))
     deliver(frames(true))
     expect(reported.map(event => event.type)).toEqual(['start', 'status', 'step', 'end'])
-    expect(reported[0]).toEqual({ type: 'start', query: QUESTION })
-    expect(reported.at(-1)).toEqual({ type: 'end', outcome: 'complete' })
+    expect(reported[0]).toEqual({ type: 'start', query: QUESTION, turnId: TURN })
+    expect(reported.at(-1)).toEqual({ type: 'end', outcome: 'complete', picks: [], turnId: TURN })
   })
 
   it('reports a first-seen replay once, not again when a reconnect replays it', async () => {
@@ -254,7 +254,7 @@ describe('turns sent from the terminal', () => {
     deliver(frames(true).slice(0, 5))
     deliver(frames().slice(5))
     expect(reported.filter(event => event.type === 'start')).toHaveLength(1)
-    expect(reported.at(-1)).toEqual({ type: 'end', outcome: 'complete' })
+    expect(reported.at(-1)).toEqual({ type: 'end', outcome: 'complete', picks: [], turnId: TURN })
   })
 
   it('leaves a terminal turn with its conversation when a reconnect replays it into a new one', async () => {
@@ -338,7 +338,7 @@ describe('turns sent from the terminal', () => {
     await waitFor(() => expect(live()).toHaveLength(1))
     deliver(frames(true))
     expect(terminal(second.result.current.messages)).toHaveLength(2)
-    expect(reported[0]).toEqual({ type: 'start', query: QUESTION })
+    expect(reported[0]).toEqual({ type: 'start', query: QUESTION, turnId: TURN })
   })
 
   it('ends a live terminal turn for the page when a new conversation starts mid-turn', async () => {
@@ -354,7 +354,7 @@ describe('turns sent from the terminal', () => {
     landNewConversation()
     rerender()
     act(() => result.current.clearChat([]))
-    expect(reported).toEqual([{ type: 'end', outcome: 'stopped' }])
+    expect(reported).toEqual([{ type: 'end', outcome: 'stopped', turnId: TURN }])
     reported.length = 0
     deliver(all.slice(3))
     expect(terminal(result.current.messages)).toHaveLength(0)
@@ -418,6 +418,57 @@ describe('turns sent from the terminal', () => {
     renderHook(() => useAgentChat({}), { wrapper })
     await new Promise(resolve => setTimeout(resolve, 20))
     expect(watches).toHaveLength(0)
+  })
+})
+
+describe('how a relayed turn ends', () => {
+  beforeEach(() => {
+    watches.length = 0
+    persona = { id: 'anna', customer_id: 'CUST-ANNA' }
+    conversation = 0
+    localStorage.clear()
+    localStorage.setItem('pellier-session-id', 'session-1')
+  })
+
+  /** The answer names the first of two searches' pieces: the backpack, not the socks. */
+  function namedAnswer(outcome: string): Frame[] {
+    const products = [
+      { id: 96, name: 'Everyday Backpack', price: 48, category: 'Bags' },
+      { id: 20, name: 'Merino Travel Socks', price: 22, category: 'Socks' },
+    ]
+    const all = frames()
+    all[6] = { type: 'relay_event', turn_id: TURN, event: { type: 'complete',
+      response: { response: 'The Everyday Backpack suits it.', products, suggestions: [], turn_id: TURN } } }
+    all[7] = { type: 'relay_end', turn_id: TURN, outcome }
+    return all
+  }
+
+  it('reports the answer\'s picks, as a typed turn does', async () => {
+    const reported: TurnEvent[] = []
+    renderHook(
+      () => useAgentChat({ watchTerminal: true, onTurn: event => reported.push(event) }),
+      { wrapper },
+    )
+    await waitFor(() => expect(watches.length).toBeGreaterThan(0))
+    deliver(namedAnswer('complete'))
+
+    expect(reported.at(-1)).toMatchObject({ type: 'end', outcome: 'complete', picks: ['96'] })
+  })
+
+  it('treats a turn that ended with no answer as stopped, never as complete', async () => {
+    const reported: TurnEvent[] = []
+    const { result } = renderHook(
+      () => useAgentChat({ watchTerminal: true, onTurn: event => reported.push(event) }),
+      { wrapper },
+    )
+    await waitFor(() => expect(watches.length).toBeGreaterThan(0))
+    deliver(frames().slice(0, 5))
+    deliver([{ type: 'relay_end', turn_id: TURN, outcome: 'interrupted' }])
+
+    const answer = terminal(result.current.messages).at(-1)!
+    expect(answer).toMatchObject({ stopped: true, content: 'For a slow ', status: { label: 'Stopped' } })
+    expect(reported.at(-1)).toMatchObject({ type: 'end', outcome: 'stopped' })
+    expect(reported.at(-1)).toMatchObject({ turnId: TURN, picks: undefined })
   })
 })
 

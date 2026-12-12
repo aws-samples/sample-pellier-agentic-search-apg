@@ -14,6 +14,9 @@ const FAILED = 'What is happening with my ticket?'
 const chat = vi.hoisted(() => ({
   isLoading: false,
   retryMessage: vi.fn(() => Promise.resolve()),
+  sendMessage: vi.fn(),
+  pendingQuery: null as string | null,
+  consumePendingQuery: vi.fn(),
 }))
 
 vi.mock('../contexts/UIContext', async importOriginal => ({
@@ -24,7 +27,8 @@ vi.mock('../contexts/UIContext', async importOriginal => ({
     closeModal: vi.fn(),
     dismissDrawer: vi.fn(),
     drawerOpenedByShopper: () => false,
-    consumePendingQuery: vi.fn(() => null),
+    pendingConciergeQuery: chat.pendingQuery,
+    consumePendingQuery: chat.consumePendingQuery,
     setTurnRunning: vi.fn(),
   }),
 }))
@@ -40,7 +44,7 @@ vi.mock('../hooks/useAgentChat', () => ({
     isLoading: chat.isLoading,
     setInputValue: vi.fn(),
     clearChat: vi.fn(),
-    sendMessage: vi.fn(),
+    sendMessage: chat.sendMessage,
     retryMessage: chat.retryMessage,
   }),
 }))
@@ -112,6 +116,13 @@ describe('Sign in again while another shopper is chosen', () => {
     sessionStorage.clear()
     chat.isLoading = false
     chat.retryMessage.mockClear()
+    chat.sendMessage.mockClear()
+    chat.pendingQuery = null
+    chat.consumePendingQuery.mockImplementation(() => {
+      const query = chat.pendingQuery
+      chat.pendingQuery = null
+      return query
+    })
     Element.prototype.scrollTo = vi.fn() as unknown as Element['scrollTo']
     browser = installShopperSessionStandIn()
   })
@@ -186,5 +197,22 @@ describe('Sign in again while another shopper is chosen', () => {
     fireEvent.click(button)
     expect(browser.signIns).toHaveLength(1)
     expect(chat.retryMessage).not.toHaveBeenCalled()
+  })
+
+  it('keeps a home-bar question queued while a reply runs, then sends it once', async () => {
+    const { rerender } = renderDrawer()
+    await startAsTheo()
+    chat.isLoading = true
+    chat.pendingQuery = 'Is the linen throw in stock?'
+    rerender(<DrawerTree />)
+
+    expect(chat.consumePendingQuery).not.toHaveBeenCalled()
+    expect(chat.sendMessage).not.toHaveBeenCalled()
+
+    chat.isLoading = false
+    rerender(<DrawerTree />)
+
+    await waitFor(() => expect(chat.sendMessage).toHaveBeenCalledTimes(1))
+    expect(chat.sendMessage).toHaveBeenCalledWith('Is the linen throw in stock?')
   })
 })

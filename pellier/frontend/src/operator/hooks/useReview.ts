@@ -117,8 +117,12 @@ export function useReview(reviewId: number | null): ReviewController {
   )
   const execute = useCallback(
     () => run('executing', async () => {
-      const outcome = await executeReview(detail!.review.reviewId, detail!.review.actionHash)
-      if (active.current) {
+      const { reviewId: attemptedId, actionHash } = detail!.review
+      // An earlier outcome must not outlive the attempt that replaces it: if this one
+      // is lost in transit, only the reread says what happened.
+      setExecution(null)
+      const outcome = await executeReview(attemptedId, actionHash)
+      if (active.current && currentId.current === attemptedId) {
         setExecution(outcome)
         setAttempts(count => count + 1)
       }

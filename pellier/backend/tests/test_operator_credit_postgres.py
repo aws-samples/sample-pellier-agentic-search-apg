@@ -832,8 +832,8 @@ async def test_a_denied_attempt_is_stored_and_read_back_after_a_reload(fresh_db,
     """After a reload the desk shows what the Gateway answered, not a guess from the tables.
 
     Cedar's DENY is stored on the review with its key, the forbids naming the
-    action and the policy digest. Nothing ran, so the tables still hold no
-    credit and no audit row, and those stay the execution and data evidence.
+    action and the policy digest, so a reload reads the same policy proof Execute
+    reported. Nothing ran, so the tables still hold no credit and no audit row.
     """
     with psycopg.connect(**_conninfo(fresh_db)) as conn:
         _clean_case(conn)
@@ -863,7 +863,7 @@ async def test_a_denied_attempt_is_stored_and_read_back_after_a_reload(fresh_db,
 
         key = reloaded["review"]["execution"]["idempotencyKey"]
         assert reloaded["review"]["assurance"]["policy"] == "DENY"
-        assert reloaded["review"]["assurance"]["evidence"] == "NO_EXECUTION"
+        assert reloaded["review"]["assurance"]["evidence"] == "POLICY_PROOF"
         stored = reloaded["review"]["execution"]["lastAttempt"]
         assert stored["outcome"] == "denied" and stored["idempotencyKey"] == key
         assert stored["matchingForbids"] == ["credit_limit_forbid"]

@@ -371,6 +371,94 @@ class TestTheManagedVerdict:
         assert lab4.managed_check(local, SOLUTION, None).state == check.COULD_NOT_CHECK
 
 
+KEY = "operator-review:41:" + "a" * 32
+PAID = {"credit_id": 4, "approval_id": 41, "customer_id": "CUST-JESSICA", "amount_cents": 10000,
+        "approved_cents": 10000, "idempotency_key": KEY, "approval_status": "approved",
+        "review_key": KEY, "credit_rows": 1, "audit_rows": 1, "attempt_rows": 0}
+
+
+class TestJessicasPaymentGatesTheCheck:
+    """4A passes only once Nadia has paid Jessica's approved $100, beside the $100.01 denial."""
+
+    @pytest.fixture
+    def run(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: Any):
+        rule = tmp_path / "credit_limit.cedar"
+        rule.write_text(SOLUTION)
+        monkeypatch.setattr(lab4, "POLICY_FILE", rule)
+        monkeypatch.setattr(check, "refuse_missing_lab_file", lambda lab: False)
+        monkeypatch.setattr(check, "db_config", lambda *a, **k: {"DB_HOST": "db"})
+        monkeypatch.setattr(lab4, "managed_check", lambda local, text, cfg: _judge())
+
+        def go(row: Any) -> tuple:
+            def read(_cfg: Any) -> Any:
+                if isinstance(row, Exception):
+                    raise row
+                return row
+
+            monkeypatch.setattr(lab4, "read_payment", read)
+            code = lab4.main([])
+            return code, capsys.readouterr().out
+
+        return go
+
+    def test_a_deployed_rule_and_a_denial_before_the_payment_is_not_finished(self, run) -> None:
+        code, out = run(None)
+        assert code != 0
+        assert "Lab 4A check not finished" in out
+        assert "Lab 4A check passed" not in out
+        flat = " ".join(out.split())
+        assert ('finish Task 4B if you have not, then open "Pay the credit once and check the '
+                'records" and read "Execute again and replay as Nadia"') in flat
+
+    def test_the_approved_credit_paid_once_passes(self, run) -> None:
+        code, out = run(dict(PAID))
+        assert code == 0
+        assert "Lab 4A check passed" in out
+
+    @pytest.mark.parametrize("change", [
+        {"amount_cents": 10001, "approved_cents": 10001},
+        {"amount_cents": 5000},
+        {"idempotency_key": "unrelated-key"},
+        {"approval_status": "pending"},
+        {"audit_rows": 0},
+        {"audit_rows": 2},
+        {"credit_rows": 2},
+    ], ids=["over-limit", "not-approved-amount", "unrelated-key", "unapproved", "replay-only",
+            "two-audit-rows", "two-credits"])
+    def test_a_credit_that_is_not_the_approved_one_written_once_fails(
+            self, run, change: Dict[str, Any]) -> None:
+        code, out = run({**PAID, **change})
+        assert code != 0
+        assert "Lab 4A check passed" not in out
+        assert "Lab 4A check not finished" not in out
+
+    def test_an_unreadable_ledger_is_not_a_pass(self, run) -> None:
+        code, out = run(ConnectionError("database unreachable"))
+        assert code != 0
+        assert "Lab 4A check passed" not in out
+        assert "ConnectionError: database unreachable" in lab4.payment_check(
+            {"DB_HOST": "db"}, lambda _cfg: (_ for _ in ()).throw(
+                ConnectionError("database unreachable"))).evidence[-1]
+        assert lab4.payment_check({"DB_HOST": "db"}, lambda _cfg: (_ for _ in ()).throw(
+            ConnectionError("x"))).state == check.COULD_NOT_CHECK
+
+    def test_an_unpaid_credit_inside_a_catch_up_says_execute_again(self, monkeypatch) -> None:
+        """Her review is approved and was denied once; the step left is Execute again."""
+        monkeypatch.setenv(check.NO_NEXT_ENV, "1")
+        finding = lab4.payment_check({"DB_HOST": "db"}, lambda _cfg: None)
+        (rule,) = finding.rules
+        assert finding.state == check.NOT_YET
+        assert "select Execute again on her review" in rule.next_step
+        assert "Approve" not in rule.next_step
+
+    def test_the_denial_still_stands_apart_from_the_payment(self, run, monkeypatch) -> None:
+        allowed = {"outcome": "allow", "cedar_denial": False, "result": {}}
+        monkeypatch.setattr(lab4, "managed_check", lambda local, text, cfg: _judge(payload=allowed))
+        code, out = run(dict(PAID))
+        assert code != 0
+        assert "Lab 4A check passed" not in out
+
+
 class TestTheStoredAnswer:
     def test_the_gateway_answer_is_stored_in_the_desks_shape(self) -> None:
         attempt = lab4.attempt_for(DENY_PAYLOAD, REVIEW["idempotency_key"], ENGINE)

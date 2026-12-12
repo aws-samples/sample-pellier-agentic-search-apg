@@ -18,6 +18,7 @@ untouched.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
@@ -196,40 +197,50 @@ def _events(chunk: str) -> Iterator[Dict[str, Any]]:
 async def relay_turn_chunks(chunks: AsyncIterator[str], *, sub: Optional[str],
                             session_id: Optional[str], message: str,
                             relay: Optional[TurnRelay] = None) -> AsyncIterator[str]:
-    """Yield the chat route's chunks unchanged, copying a terminal turn's events to the relay."""
-    if sub is None:
-        async for chunk in chunks:
-            yield chunk
-        return
-    relay = relay or RELAY
-    turn_id: Optional[str] = None
-    outcome = "complete"
-    warned = False
-    try:
-        async for chunk in chunks:
-            try:
-                for event in _events(chunk):
-                    if turn_id is None and event.get("type") == "turn_start" and event.get("turn_id"):
-                        turn_id = str(event["turn_id"])
-                        relay.start_turn(sub, turn_id=turn_id, session_id=session_id,
-                                         message=message,
-                                         started_at=datetime.now(timezone.utc).isoformat())
-                    if turn_id is None:
-                        continue
-                    if event.get("type") == "error":
-                        outcome = "error"
-                    relay.add_event(sub, turn_id, event)
-            except Exception as exc:  # noqa: BLE001 - the relay never changes the turn
-                if not warned:
-                    logger.warning("Relaying terminal turn %s failed: %s", turn_id, exc)
-                    warned = True
-            yield chunk
-    finally:
-        if turn_id is not None:
-            try:
-                relay.end_turn(sub, turn_id, outcome)
-            except Exception as exc:  # noqa: BLE001 - the relay never changes the turn
-                logger.warning("Ending relayed terminal turn %s failed: %s", turn_id, exc)
+    """Yield the chat route's chunks unchanged, copying a terminal turn's events to the relay.
+
+    Closing this closes ``chunks`` in the same task, so the turn's own cleanup runs
+    where it set its context, not later from the garbage collector.
+    """
+    async with contextlib.aclosing(chunks) as source:
+        if sub is None:
+            async for chunk in source:
+                yield chunk
+            return
+        relay = relay or RELAY
+        turn_id: Optional[str] = None
+        # Only the stream's own ``complete`` event finishes a turn: one cut off
+        # before it (Ctrl-C, a dropped client) ends interrupted, never complete.
+        outcome = "interrupted"
+        warned = False
+        try:
+            async for chunk in source:
+                try:
+                    for event in _events(chunk):
+                        if (turn_id is None and event.get("type") == "turn_start"
+                                and event.get("turn_id")):
+                            turn_id = str(event["turn_id"])
+                            relay.start_turn(sub, turn_id=turn_id, session_id=session_id,
+                                             message=message,
+                                             started_at=datetime.now(timezone.utc).isoformat())
+                        if turn_id is None:
+                            continue
+                        if event.get("type") == "error":
+                            outcome = "error"
+                        elif event.get("type") == "complete" and outcome != "error":
+                            outcome = "complete"
+                        relay.add_event(sub, turn_id, event)
+                except Exception as exc:  # noqa: BLE001 - the relay never changes the turn
+                    if not warned:
+                        logger.warning("Relaying terminal turn %s failed: %s", turn_id, exc)
+                        warned = True
+                yield chunk
+        finally:
+            if turn_id is not None:
+                try:
+                    relay.end_turn(sub, turn_id, outcome)
+                except Exception as exc:  # noqa: BLE001 - the relay never changes the turn
+                    logger.warning("Ending relayed terminal turn %s failed: %s", turn_id, exc)
 
 
 async def watch_stream(sub: str, *, relay: Optional[TurnRelay] = None,

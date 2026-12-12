@@ -13,6 +13,7 @@ import type { InvestigationAnswer, OperatorReview } from '../services/operator'
 import {
   ANSWER, ANSWERED_REQUEST, APPROVED_REVIEW, BOOK, DENIED_ON_RELOAD, EXECUTED_REVIEW, NOTHING_WRITTEN,
   RECEIPT_MISSING_RECORD, RECORDED_AFTER_A_FAILED_ATTEMPT,
+  IN_FLIGHT_REVIEW, NO_ANSWER_STORED_REVIEW,
   OPEN_REQUEST, PENDING_REVIEW, PROBE_REVIEW, QUEUE, RECORD, RECORDED_ONCE, UNWRITTEN_REVIEW, STEPS, WRITE_KEY,
   detail,
 } from './fixtures'
@@ -70,6 +71,12 @@ function renderAt(path: string, element: React.ReactNode) {
       </Routes>
     </MemoryRouter>,
   )
+}
+
+/** The last Execute failed in transit: no credit and no audit row, and the Gateway may have committed. */
+const TRANSPORT_LOST_REVIEW: OperatorReview = {
+  ...NO_ANSWER_STORED_REVIEW,
+  assurance: { human: 'CONFIRMED', policy: 'EVALUATION_INCOMPLETE', aurora: 'OUTCOME_UNKNOWN', evidence: 'PENDING' },
 }
 
 beforeEach(() => {
@@ -175,6 +182,20 @@ describe("Jessica's record", () => {
     expect(storefront).toHaveAttribute('rel', expect.stringContaining('noopener'))
   })
 
+  it.each([
+    ['an Aurora refusal', { ...EXECUTED_REVIEW, assurance: { ...EXECUTED_REVIEW.assurance, aurora: 'DENIED', evidence: 'ATTEMPT_RECEIPT' } }, 'Refused by Aurora'],
+    ['a call still out', IN_FLIGHT_REVIEW, 'Outcome unverified'],
+    ['a recorded credit', EXECUTED_REVIEW, 'Credited'],
+    ['a policy denial', DENIED_ON_RELOAD, 'DENY'],
+  ])('labels the review it follows as the queue does, for %s', async (_case, review, word) => {
+    api.fetchClientRecord.mockResolvedValueOnce({ ...RECORD, reviews: [review as OperatorReview] })
+    renderAt('/operator/clients/CUST-JESSICA', <ClientRecord />)
+    const link = await screen.findByRole('link', { name: 'Open the review' })
+    const line = link.closest('p') as HTMLElement
+    expect(within(line).getByTestId('status-tag')).toHaveTextContent(word)
+    expect(reviewOutcome(review as OperatorReview).word).toBe(word)
+  })
+
   it('shows her open chat request with no amount, then the review that answered it', async () => {
     api.fetchClientRecord.mockResolvedValueOnce({ ...RECORD, requests: [OPEN_REQUEST] })
     const { unmount } = renderAt('/operator/clients/CUST-JESSICA', <ClientRecord />)
@@ -242,6 +263,14 @@ describe("Jessica's record", () => {
     expect(await screen.findByTestId('operator-investigation-error')).toHaveTextContent('did not complete')
     expect(screen.queryByTestId('operator-proposed-credit')).not.toBeInTheDocument()
     expect(api.fetchReview).not.toHaveBeenCalled()
+  })
+
+  it('does not call a credit whose Execute call was lost in transit credited or approved', async () => {
+    api.fetchClientRecord.mockResolvedValue({ ...RECORD, reviews: [TRANSPORT_LOST_REVIEW] })
+    renderAt('/operator/clients/CUST-JESSICA', <ClientRecord />)
+    const line = await screen.findByTestId('operator-record-review')
+    expect(line).toHaveTextContent('Outcome unverified')
+    expect(line).not.toHaveTextContent('Approved')
   })
 
   it('follows an existing review after a refresh', async () => {
@@ -479,18 +508,50 @@ describe('the review record', () => {
     expect(await screen.findByTestId('operator-review-rows')).toHaveTextContent(words)
   })
 
-  it('after a reload with no stored answer, says so and what the tables hold', async () => {
-    api.fetchReview.mockResolvedValue(detail(UNWRITTEN_REVIEW, NOTHING_WRITTEN))
+  it('shows a lost Execute call as pending, since the Gateway call may have committed', async () => {
+    api.fetchReview.mockResolvedValue(detail(TRANSPORT_LOST_REVIEW, NOTHING_WRITTEN))
+    renderAt('/operator/reviews/41', <ReviewRecord />)
+    const checks = await screen.findByTestId('operator-credit-checks')
+    const recorded = checks.querySelector('[data-check="recorded"]')!
+    expect(recorded).toHaveAttribute('data-tone', 'pending')
+    expect(recorded).toHaveTextContent('Outcome unverified')
+    expect(recorded).toHaveTextContent('No store_credits row and no tool_audit row for this key.')
+    expect(within(checks).queryByText('Not written')).not.toBeInTheDocument()
+  })
+
+  it('still reads the rows when the outcome is unknown and a credit is found', async () => {
+    api.fetchReview.mockResolvedValue(detail(TRANSPORT_LOST_REVIEW, RECORDED_ONCE))
+    renderAt('/operator/reviews/41', <ReviewRecord />)
+    const checks = await screen.findByTestId('operator-credit-checks')
+    expect(checks.querySelector('[data-check="recorded"]')).toHaveTextContent('Recorded once')
+  })
+
+  it('after a reload with no stored answer, says so and claims nothing from the empty tables', async () => {
+    api.fetchReview.mockResolvedValue(detail(NO_ANSWER_STORED_REVIEW, NOTHING_WRITTEN))
     renderAt('/operator/reviews/41', <ReviewRecord />)
     const checks = await screen.findByTestId('operator-credit-checks')
     expect(within(checks).getByText('Not stored')).toBeInTheDocument()
     expect(checks).toHaveTextContent('No answer from the Gateway is stored for this attempt.')
-    expect(within(checks).getByText('Not written')).toBeInTheDocument()
+    expect(within(checks).getByText('Outcome unverified')).toBeInTheDocument()
+    expect(within(checks).queryByText('Not written')).not.toBeInTheDocument()
     expect(screen.queryByTestId('operator-credit-denied')).not.toBeInTheDocument()
     expect(screen.getByTestId('operator-review-request-path')).toHaveTextContent('Not recorded')
     expect(screen.getByTestId('operator-credit-request-path')).toHaveTextContent('Not recorded')
     expect(screen.getByTestId('operator-review-receipt')).not.toHaveTextContent('no row written')
     expect(screen.queryByTestId('operator-review-last-attempt')).not.toBeInTheDocument()
+  })
+
+  it('after a reload while Execute is out, waits for its answer instead of showing the last one', async () => {
+    api.fetchReview.mockResolvedValue(detail(IN_FLIGHT_REVIEW, NOTHING_WRITTEN))
+    renderAt('/operator/reviews/41', <ReviewRecord />)
+    const checks = await screen.findByTestId('operator-credit-checks')
+    const policy = checks.querySelector('[data-check="policy"]')!
+    expect(policy).toHaveAttribute('data-tone', 'pending')
+    expect(policy).toHaveTextContent('No answer yet')
+    expect(policy).toHaveTextContent('Sent, no answer stored yet')
+    expect(checks.querySelector('[data-check="recorded"]')).toHaveTextContent('Outcome unverified')
+    expect(within(checks).queryByText('DENY')).not.toBeInTheDocument()
+    expect(reviewOutcome(IN_FLIGHT_REVIEW).word).toBe('Outcome unverified')
   })
 
   it('after a reload, shows the stored denial as the Gateway answer', async () => {
@@ -663,6 +724,10 @@ describe('the reviews list', () => {
     const refused = { ...UNWRITTEN_REVIEW.assurance, policy: 'NOT_EVALUATED' as const }
     expect(reviewOutcome({ ...UNWRITTEN_REVIEW, assurance: refused }).word).toBe('Not written')
     expect(reviewOutcome({ ...EXECUTED_REVIEW, assurance: { ...EXECUTED_REVIEW.assurance, policy: 'DENY', aurora: 'NOT_REACHED', evidence: 'POLICY_PROOF' } }).word).toBe('DENY')
+  })
+
+  it('lists a lost Execute call as an outcome unverified, never not written', () => {
+    expect(reviewOutcome(TRANSPORT_LOST_REVIEW)).toMatchObject({ tone: 'pending', word: 'Outcome unverified' })
   })
 
   it('calls a committed credit with no receipt credited, never not written (review, 2026-10-22)', () => {

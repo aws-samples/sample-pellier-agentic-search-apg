@@ -120,13 +120,16 @@ export interface AgentChatMessage {
  * events: it started (with the shopper's words), its status changed, a step
  * arrived, it ended. The storefront's results grid follows these, so the page
  * and the answer read one stream.
+ *
+ * `turnId` names the turn an event belongs to: a typed turn's local id or a relayed
+ * turn's id. The results page ignores a step or an end that is not the running turn's.
  */
 export type TurnEvent =
-  | { type: 'start'; query: string }
-  | { type: 'status'; label: string }
-  | { type: 'step'; step: TurnStep }
+  | { type: 'start'; query: string; turnId?: string }
+  | { type: 'status'; label: string; turnId?: string }
+  | { type: 'step'; step: TurnStep; turnId?: string }
   /** `picks` are the answer's cards, as Ask Pellier shows them, on a completed turn. */
-  | { type: 'end'; outcome: 'complete' | 'failed' | 'stopped'; picks?: string[] }
+  | { type: 'end'; outcome: 'complete' | 'failed' | 'stopped'; picks?: string[]; turnId?: string }
 
 /**
  * The ids of the cards Ask Pellier shows under an answer ("Pulled for you"),
@@ -341,6 +344,11 @@ function stoppedMessage(msg: AgentChatMessage): AgentChatMessage {
   }
 }
 
+function relayOutcome(outcome: unknown): 'complete' | 'failed' | 'stopped' {
+  if (outcome === 'error') return 'failed'
+  return outcome === 'interrupted' ? 'stopped' : 'complete'
+}
+
 function forStorage(messages: AgentChatMessage[]): AgentChatMessage[] {
   return messages.filter(message => message.source !== 'terminal').map(({ localId: _localId, ...message }) => {
     const bound = message.steps?.some(step => step.builder?.identity)
@@ -489,7 +497,9 @@ export function useAgentChat(
       activeRef.current = false
       // A turn cut off by leaving the storefront ends for the page too, so
       // its results view never waits on a stream nobody is reading.
-      if (sendingRef.current) onTurnRef.current?.({ type: 'end', outcome: 'stopped' })
+      if (sendingRef.current) {
+        onTurnRef.current?.({ type: 'end', outcome: 'stopped', turnId: turnLocalIdRef.current })
+      }
       turnAbortRef.current?.abort()
     }
   }, [])
@@ -504,7 +514,7 @@ export function useAgentChat(
     if (seenPersonaKey.current === personaKey) return
     seenPersonaKey.current = personaKey
     if (!sendingRef.current) return
-    onTurnRef.current?.({ type: 'end', outcome: 'stopped' })
+    onTurnRef.current?.({ type: 'end', outcome: 'stopped', turnId: turnLocalIdRef.current })
     turnAbortRef.current?.abort()
     turnAbortRef.current = null
     sendingRef.current = false
@@ -527,7 +537,9 @@ export function useAgentChat(
   // A turn from an earlier conversation stays there with all its frames, and one still
   // running ends for the page, as a typed turn does when its conversation ends.
   const leaveBehind = useCallback((turnId: string) => {
-    if (startedTerminalRef.current.delete(turnId)) report({ type: 'end', outcome: 'stopped' })
+    if (startedTerminalRef.current.delete(turnId)) {
+      report({ type: 'end', outcome: 'stopped', turnId })
+    }
   }, [report])
   useEffect(() => {
     if (!watchedShopper) return
@@ -548,10 +560,15 @@ export function useAgentChat(
     startedTerminalRef.current = new Set()
     const shown = shownTerminalRef.current
     const started = startedTerminalRef.current
+    // Each relayed turn's message as the panel will hold it, from the same patches, so
+    // the turn's end can report the cards the panel shows, as a typed turn's does.
+    const answers = new Map<string, AgentChatMessage>()
     const updateRelayed = (
       turnId: string,
       patch: (msg: AgentChatMessage) => AgentChatMessage | null,
     ) => {
+      const answer = answers.get(turnId)
+      if (answer) answers.set(turnId, patch(answer) ?? answer)
       setMessages(prev => {
         for (let i = prev.length - 1; i >= 0; i -= 1) {
           const msg = prev[i]
@@ -589,6 +606,7 @@ export function useAgentChat(
           source: 'terminal',
           turnId,
         }
+        answers.set(turnId, fresh)
         setMessages(prev => {
           const shown = prev.some(m => m.role === 'assistant' && m.source === 'terminal' && m.turnId === turnId)
           if (shown) {
@@ -617,7 +635,7 @@ export function useAgentChat(
         // already on screen, or a replay landing while a typed turn runs, stays in its bubble.
         if (frame.replay !== true || (firstSight && !sendingRef.current)) {
           started.add(turnId)
-          report({ type: 'start', query })
+          report({ type: 'start', query, turnId })
         }
       } else if (frame.type === 'relay_event') {
         const event = frame.event
@@ -625,9 +643,9 @@ export function useAgentChat(
         // A replayed turn the results page already saw rebuilds its bubble only.
         const reportable = !replayed.has(turnId) || started.has(turnId)
         if (reportable && event.type === 'status' && typeof event.label === 'string') {
-          report({ type: 'status', label: event.label })
+          report({ type: 'status', label: event.label, turnId })
         } else if (reportable && event.type === 'step') {
-          report({ type: 'step', step: toTurnStep(event) })
+          report({ type: 'step', step: toTurnStep(event), turnId })
         }
         updateRelayed(turnId, msg =>
           event.type === 'complete'
@@ -635,10 +653,12 @@ export function useAgentChat(
             : applyStreamEvent(msg, event),
         )
       } else if (frame.type === 'relay_end') {
+        // A turn that never produced its answer is an interrupted one, not a complete one.
+        const interrupted = frame.outcome === 'interrupted'
         updateRelayed(turnId, msg =>
           msg.agentStatus === 'complete'
             ? null
-            : {
+            : interrupted ? stoppedMessage(msg) : {
               ...msg,
               agentStatus: 'complete',
               status: msg.status ? { ...msg.status, state: 'done' } : undefined,
@@ -646,9 +666,13 @@ export function useAgentChat(
             },
         )
         if (!replayed.has(turnId) || started.has(turnId)) {
-          report({ type: 'end', outcome: frame.outcome === 'error' ? 'failed' : 'complete' })
+          const outcome = relayOutcome(frame.outcome)
+          const answer = answers.get(turnId)
+          const picks = outcome === 'complete' && answer ? answerPicks(answer) : undefined
+          report({ type: 'end', outcome, picks, turnId })
           started.delete(turnId)
         }
+        answers.delete(turnId)
       }
     }
     const watch = async () => {
@@ -723,7 +747,8 @@ export function useAgentChat(
       }
       setInputValue('')
       setIsLoading(true)
-      report({ type: 'start', query: text })
+      const localId = `typed-${(typedTurns += 1)}`
+      report({ type: 'start', query: text, turnId: localId })
 
       const loadingMessage: AgentChatMessage = {
         role: 'assistant',
@@ -733,7 +758,7 @@ export function useAgentChat(
         status: SENDING,
         steps: [],
         live: true,
-        localId: `typed-${(typedTurns += 1)}`,
+        localId,
       }
       // This turn's message as the panel will hold it, from the same patches,
       // so the turn's end can report the cards the panel shows.
@@ -750,7 +775,8 @@ export function useAgentChat(
       ) => {
         answer = patch(answer) ?? answer
         setMessages(prev => {
-          const index = prev.map(msg => msg.localId).lastIndexOf(loadingMessage.localId)
+          let index = prev.length - 1
+          while (index >= 0 && prev[index].localId !== loadingMessage.localId) index -= 1
           if (index === -1) return prev
           const current = prev[index]
           const next = patch(current)
@@ -775,9 +801,9 @@ export function useAgentChat(
             // a new shopper ended this turn.
             if (!activeRef.current || turnAbortRef.current !== controller) return
             if (data.type === 'status' && typeof data.label === 'string') {
-              report({ type: 'status', label: data.label })
+              report({ type: 'status', label: data.label, turnId: localId })
             } else if (data.type === 'step') {
-              report({ type: 'step', step: toTurnStep(data) })
+              report({ type: 'step', step: toTurnStep(data), turnId: localId })
             }
             updateLast(lastMsg => applyStreamEvent(lastMsg, data))
           },
@@ -797,19 +823,19 @@ export function useAgentChat(
 
         updateLast(lastMsg => completeMessage(lastMsg, response))
         setBackendOnline(true)
-        report({ type: 'end', outcome: 'complete', picks: answerPicks(answer) })
+        report({ type: 'end', outcome: 'complete', picks: answerPicks(answer), turnId: localId })
       } catch (error) {
         // An unmount aborts `controller`, which surfaces here as a rejected
         // fetch. There is no drawer left to show a failure card in.
         if (!activeRef.current || turnAbortRef.current !== controller) return
         if (stoppedRef.current) {
-          report({ type: 'end', outcome: 'stopped' })
+          report({ type: 'end', outcome: 'stopped', turnId: localId })
           // The shopper pressed stop: what streamed is the answer so far.
           updateLast(stoppedMessage)
           return
         }
         const chatError = normalizeChatError(error)
-        report({ type: 'end', outcome: 'failed' })
+        report({ type: 'end', outcome: 'failed', turnId: localId })
         updateLast(lastMsg => ({
           ...lastMsg,
           content: '',
@@ -861,7 +887,10 @@ export function useAgentChat(
         // Do NOT remove 'pellier-session-id' here: PersonaContext owns the
         // backend session-id lifecycle.
       }
-      setMessages(resetTo ?? initialMessages)
+      const next = resetTo ?? initialMessages
+      // A send in the same flush reads the ref before the sync effect runs.
+      messagesRef.current = next
+      setMessages(next)
     },
     [persistKey, initialMessages],
   )

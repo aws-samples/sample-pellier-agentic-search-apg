@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import Any, AsyncIterator, Dict, List
+from typing import Any, AsyncIterator, Dict, List, Optional
+
+import pytest
 
 from services import turn_relay
 from services.turn_relay import TurnRelay
@@ -281,3 +283,85 @@ def test_terminal_sub_is_the_verified_sub_of_a_terminal_request_only() -> None:
     assert turn_relay.terminal_sub(None, {"sub": "sub-anna"}) is None
     assert turn_relay.terminal_sub("terminal", None) is None
     assert turn_relay.terminal_sub("terminal", {"email": "anna@example.com"}) is None
+
+
+def test_a_relayed_turn_that_stops_before_its_answer_completes_ends_interrupted() -> None:
+    """A stream cut off mid-answer (Ctrl-C, a dropped client) must not read as a finished reply."""
+    relay = TurnRelay()
+    queue = relay.subscribe("sub-anna")
+
+    async def run() -> None:
+        stream = turn_relay.relay_turn_chunks(
+            _chunks({"type": "turn_start", "turn_id": "turn-1"},
+                    {"type": "content_delta", "content": "Start with"},
+                    {"type": "complete", "response": {"response": "never reached"}}),
+            sub="sub-anna", relay=relay, session_id=None, message="a gift")
+        async for chunk in stream:
+            if "content_delta" in chunk:
+                break
+        await stream.aclose()
+
+    asyncio.run(run())
+    assert _drain(queue)[-1] == {"type": "relay_end", "turn_id": "turn-1", "outcome": "interrupted"}
+
+
+@pytest.mark.parametrize("sub", ["sub-anna", None])
+def test_closing_the_relay_closes_its_source_in_the_same_task(sub: Optional[str]) -> None:
+    """A reader that leaves closes the turn's stream at once, in the task that ran it, so its
+    cleanup resets context it set there instead of waiting for the garbage collector."""
+    closed: List[bool] = []
+
+    async def source() -> AsyncIterator[str]:
+        try:
+            yield f"data: {json.dumps({'type': 'turn_start', 'turn_id': 'turn-1'})}\n\n"
+            yield f"data: {json.dumps({'type': 'content', 'content': 'Hi'})}\n\n"
+        finally:
+            closed.append(True)
+
+    async def run() -> None:
+        stream = turn_relay.relay_turn_chunks(source(), sub=sub, relay=TurnRelay(),
+                                              session_id=None, message="a gift")
+        await stream.__anext__()
+        await stream.aclose()
+        assert closed == [True]
+
+    asyncio.run(run())
+
+
+def test_a_reader_leaving_mid_turn_resets_the_turns_context_where_it_was_set() -> None:
+    """The route's whole chain: heartbeat pump, relay, then a turn that sets context.
+
+    The reader leaves while the pump waits to hand over the next frame. The turn's reset must
+    run in the task that set it; from the garbage collector it raises ``ValueError``.
+    """
+    import contextvars
+
+    from services import sse_keepalive
+
+    scope: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("scope", default=None)
+    resets: List[str] = []
+
+    async def turn() -> AsyncIterator[str]:
+        token = scope.set("turn-1")
+        try:
+            yield f"data: {json.dumps({'type': 'turn_start', 'turn_id': 'turn-1'})}\n\n"
+            for index in range(5):
+                yield f"data: {json.dumps({'type': 'content', 'content': str(index)})}\n\n"
+        finally:
+            try:
+                scope.reset(token)
+                resets.append("reset")
+            except ValueError as exc:
+                resets.append(f"wrong context: {exc}")
+
+    async def run() -> None:
+        relayed = turn_relay.relay_turn_chunks(turn(), sub="sub-anna", relay=TurnRelay(),
+                                               session_id=None, message="a gift")
+        stream = sse_keepalive.with_heartbeat(relayed, seconds=5)
+        await stream.__anext__()
+        await asyncio.sleep(0.01)
+        await stream.aclose()
+        await asyncio.sleep(0.01)
+
+    asyncio.run(run())
+    assert resets == ["reset"]

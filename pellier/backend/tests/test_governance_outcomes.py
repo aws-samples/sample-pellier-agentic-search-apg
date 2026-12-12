@@ -30,7 +30,9 @@ def test_a_policy_denial_never_reaches_aurora() -> None:
     aurora, note = GE.classify_aurora({"status": "policy_denied",
                                        "denied_by": "agentcore_policy"})
     assert aurora == GE.AURORA_NOT_REACHED
-    assert GE.classify_evidence_for(GE.POLICY_DENY, aurora, {}) == GE.EVIDENCE_POLICY_PROOF
+    empty = {"readable": True, "creditRows": 0, "auditRows": 0, "appliedAuditRows": 0}
+    assert GE.reconcile_outcome(GE.ATTEMPT_DENIED, empty) == (
+        GE.AURORA_NOT_REACHED, GE.EVIDENCE_POLICY_PROOF)
 
 
 def test_a_policy_allow_does_not_imply_aurora_permitted() -> None:
@@ -42,9 +44,29 @@ def test_a_policy_allow_does_not_imply_aurora_permitted() -> None:
     }
     aurora, _note = GE.classify_aurora(denied)
     assert aurora == GE.AURORA_DENIED
-    assert GE.classify_evidence_for(GE.POLICY_ALLOW, aurora, denied) == (
-        GE.EVIDENCE_ATTEMPT_RECEIPT
-    )
+    attempt_row = {"readable": True, "creditRows": 0, "auditRows": 1, "appliedAuditRows": 0,
+                   "lastResult": denied}
+    assert GE.reconcile_outcome(GE.ATTEMPT_ALLOWED, attempt_row) == (
+        GE.AURORA_DENIED, GE.EVIDENCE_ATTEMPT_RECEIPT)
+
+
+@pytest.mark.parametrize("envelope", [
+    {"status": "success", "credit_id": 7},
+    {"status": "success", "idempotent_replay": True},
+])
+def test_a_success_envelope_without_a_credit_row_claims_no_commit(
+    envelope: Dict[str, Any],
+) -> None:
+    """The tables outrank the envelope: an audit row that says the credit applied, with no
+    store_credits row for the key, contradicts itself, so Aurora reads unknown."""
+    record = {"readable": True, "creditRows": 0, "auditRows": 1,
+              "appliedAuditRows": 0 if envelope.get("idempotent_replay") else 1,
+              "lastResult": envelope}
+    for live in (None, envelope):
+        assert GE.reconcile_outcome(GE.ATTEMPT_ALLOWED, record, live) == (
+            GE.AURORA_OUTCOME_UNKNOWN, GE.EVIDENCE_ATTEMPT_RECEIPT)
+    note = GE.record_note(record, GE.EVIDENCE_ATTEMPT_RECEIPT) or ""
+    assert "no store_credits row" in note and "committed" not in note
 
 
 def test_a_permissive_gateway_result_is_not_an_allow_without_engine_state() -> None:

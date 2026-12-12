@@ -49,6 +49,7 @@ from services.retrieval_receipt import INSERT_SQL as RECEIPT_INSERT_SQL
 from services.retrieval_receipt import build_receipt, receipt_params
 from services.search_plan import (
     STRATEGY_HYBRID,
+    STRATEGY_HYBRID_RERANK,
     STRATEGY_VECTOR,
     build_plan,
 )
@@ -1376,14 +1377,28 @@ def _run_pass(
     config: Dict[str, Any],
     pool_k: int,
     stages: List[SearchStage],
+    is_replaced: Optional[Callable[[int], bool]] = None,
 ) -> SearchExecution:
-    """Execute one plan rung end to end and record its stages."""
+    """Execute one plan rung end to end and record its stages.
+
+    ``is_replaced(count)`` says whether a later rung will replace a pool of
+    ``count`` candidates. Such a pool is not sent to the reranker, but its
+    eligibility is still counted.
+    """
     candidates = _retrieve_candidates(
         run, plan=plan, query=query, embedding=embedding, config=config, stages=stages
     )
-    ranked, search_method = _rank_candidates(
-        candidates, plan=plan, query=query, rerank=rerank, pool_k=pool_k, stages=stages
-    )
+    if (
+        is_replaced is not None
+        and plan.retrieval_strategy == STRATEGY_HYBRID_RERANK
+        and is_replaced(len(candidates))
+    ):
+        ranked = [{**row, "rerank_score": None} for row in candidates[:pool_k]]
+        search_method = SEARCH_METHOD_HYBRID
+    else:
+        ranked, search_method = _rank_candidates(
+            candidates, plan=plan, query=query, rerank=rerank, pool_k=pool_k, stages=stages
+        )
     started = time.perf_counter()
     ordered = [row for row in ranked if not violates_hard_constraints(row, plan)]
     stages.append(SearchStage(STAGE_ELIGIBILITY, len(ordered), _elapsed_ms(started)))
@@ -1444,7 +1459,19 @@ def run_search_plan(
     embedding = vector_literal(vector)
     attempts: List[Dict[str, Any]] = []
 
-    def run_rung(rung: Any) -> SearchExecution:
+    ladder_cache: List[List[Any]] = []
+
+    def ladder() -> List[Any]:
+        if not ladder_cache:
+            ladder_cache.append(plan.relaxation_ladder())
+        return ladder_cache[0]
+
+    def replaced_by_later_rung(position: int) -> Callable[[int], bool]:
+        def is_replaced(candidate_count: int) -> bool:
+            return relax and candidate_count < limit and position < len(ladder()) - 1
+        return is_replaced
+
+    def run_rung(rung: Any, position: int) -> SearchExecution:
         result = _run_pass(
             run,
             plan=rung,
@@ -1455,6 +1482,7 @@ def run_search_plan(
             config=config,
             pool_k=pool_k,
             stages=stages,
+            is_replaced=replaced_by_later_rung(position),
         )
         attempts.append({
             "preferences": list(rung.soft.tags),
@@ -1465,12 +1493,12 @@ def run_search_plan(
 
     # A complete strict result needs no fallback, so the Lab 1 fallback runs
     # only for a request the first pass could not fill.
-    execution = run_rung(plan)
+    execution = run_rung(plan, 0)
     if relax and len(execution.returned) < limit:
-        for rung in plan.relaxation_ladder()[1:]:
+        for position, rung in enumerate(ladder()[1:], start=1):
             if len(execution.returned) >= limit:
                 break
-            execution = run_rung(rung)
+            execution = run_rung(rung, position)
     execution.attempts = attempts
     return execution
 
@@ -1609,6 +1637,8 @@ def _write_search_receipt(
     merchandising: List[Dict[str, Any]],
     config: Dict[str, Any],
     receipt: Dict[str, Any],
+    result_ids: List[str],
+    ranked_ids: List[str],
 ) -> Optional[int]:
     """Persist the plan, per-stage ranks and the rows cited. Never raises.
 
@@ -1616,6 +1646,10 @@ def _write_search_receipt(
     is a gap in evidence, a raised exception would be a gap in the product.
     ``requested`` is the plan built from the shopper's words before any
     fallback; its limits are recorded as ``retrieval_config.requested``.
+    ``result_ids`` is the storefront grid, saved as
+    ``retrieval_config.result_ids`` so the managed rail shows the same grid;
+    ``ranked_ids`` is the ranking panel's rows, saved as
+    ``retrieval_config.ranked_ids`` so its panel ranks the same products.
     Returns the new ``receipt_id`` when the rail reports it.
     """
     try:
@@ -1635,6 +1669,8 @@ def _write_search_receipt(
                 "relaxation_steps": execution.relaxation_steps,
                 "attempts": execution.attempts,
                 "requested": requested_limits(requested),
+                "result_ids": result_ids,
+                "ranked_ids": ranked_ids,
             },
             latency_breakdown=execution.latency_breakdown(),
             turn_id=receipt.get("turn_id"),
@@ -1722,6 +1758,12 @@ def search_products(
     shown_rows, products = select_shown_products(
         ordered, limit=limit, max_price=execution.plan.hard.price_max_usd, min_rating=min_rating
     )
+    # The ranking panel's rows: every row the page can show, in its order, so the
+    # panel never ranks a product the grid set aside (below the rating floor, say).
+    ranked_rows, _ = select_shown_products(
+        ordered, limit=len(ordered), max_price=execution.plan.hard.price_max_usd,
+        min_rating=min_rating,
+    )
 
     payload: Dict[str, Any] = {
         "status": "success",
@@ -1741,6 +1783,15 @@ def search_products(
     if merchandising:
         payload["merchandising_rules_applied"] = merchandising
 
+    # The grid the page shows: computed once, so the receipt saves exactly what
+    # the in-process page reads, an empty list included.
+    result_ids = result_product_ids(
+        ordered,
+        execution.candidates,
+        plan=execution.plan,
+        max_price=max_price,
+        min_rating=min_rating,
+    )
     receipt_id = None
     if receipt is not None:
         receipt_id = _write_search_receipt(
@@ -1752,20 +1803,16 @@ def search_products(
             merchandising=merchandising,
             config=knobs,
             receipt=receipt,
+            result_ids=result_ids,
+            ranked_ids=[str(row.get("product_id")) for row in ranked_rows][:RESULT_IDS_MAX],
         )
     if evidence is not None:
         evidence({
             "execution": execution,
-            "final_rows": ordered,
+            "final_rows": ranked_rows,
             "merchandising": merchandising,
             "receipt_id": receipt_id,
             "rrf_k": int(knobs.get("rrf_k") or DEFAULT_RETRIEVAL_CONFIG["rrf_k"]),
-            "result_ids": result_product_ids(
-                ordered,
-                execution.candidates,
-                plan=execution.plan,
-                max_price=max_price,
-                min_rating=min_rating,
-            ),
+            "result_ids": result_ids,
         })
     return payload

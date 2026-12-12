@@ -10,7 +10,7 @@ import time
 import logging
 import json
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from typing import Any, Dict, List, Optional
 
 from functools import lru_cache
@@ -710,7 +710,7 @@ async def _managed_search_evidence(turn_id: str, *, searches: int = 1) -> Dict[s
             """
             SELECT receipt_id, retrieval_config, candidate_product_ids, vector_ranks,
                    lexical_ranks, rrf_scores, rerank_scores, citation_ids,
-                   citation_snapshots, search_plan
+                   citation_snapshots, search_plan, merchandising_rules
               FROM pellier.retrieval_receipts
              WHERE turn_id = %s
              ORDER BY receipt_id DESC
@@ -1238,31 +1238,35 @@ async def chat_stream(
                 principal_sub=turn_identity.principal_sub,
                 rail=rail_decision.rail,
             )
+            # A reader who leaves closes the turn here, in this task, so the
+            # turn's cleanup resets the context it set in this task.
+            stream = aclosing(chat_service.chat_stream(
+                message=request.message,
+                conversation_history=history,
+                session_id=request.session_id,
+                workshop_mode=request.workshop_mode,
+                guardrails_enabled=request.guardrails_enabled,
+                user=local_user or None,
+                turn_id=turn_id,
+                skill_mode=request.skill_mode,
+            ))
             try:
-                async for event in chat_service.chat_stream(
-                    message=request.message,
-                    conversation_history=history,
-                    session_id=request.session_id,
-                    workshop_mode=request.workshop_mode,
-                    guardrails_enabled=request.guardrails_enabled,
-                    user=local_user or None,
-                    turn_id=turn_id,
-                    skill_mode=request.skill_mode,
-                ):
-                    if event.get("type") == "error":
-                        if not event.get("code"):
-                            event = classify_chat_error(
-                                event.get("error") or event.get("message")
+                async with stream as events:
+                    async for event in events:
+                        if event.get("type") == "error":
+                            if not event.get("code"):
+                                event = classify_chat_error(
+                                    event.get("error") or event.get("message")
+                                )
+                        elif event.get("type") == "complete":
+                            event = _annotate_rail(
+                                event,
+                                rail_decision,
+                                degraded_notice,
+                                turn_id=turn_id,
+                                session_id=request.session_id,
                             )
-                    elif event.get("type") == "complete":
-                        event = _annotate_rail(
-                            event,
-                            rail_decision,
-                            degraded_notice,
-                            turn_id=turn_id,
-                            session_id=request.session_id,
-                        )
-                    yield f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
+                        yield f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
             finally:
                 reset_turn_context(receipt_context)
         except Exception as e:

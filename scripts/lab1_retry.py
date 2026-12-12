@@ -28,6 +28,7 @@ Wrap-up summary reads rows alone) it judges the newest search as it is.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import re
 import sys
@@ -37,6 +38,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import workshop_check as check  # noqa: E402  (sibling module)
 
+LAB_1A_RESULT_ENV = "PELLIER_LAB_1A_RESULT"
 ANNA_SESSION_PREFIX = "persona-anna-"
 SEND = "uv run scripts/lab_run.py send --lab 1 --task 1B"
 # The guide's request, the one Anna's first suggestion sends: three requirements the
@@ -368,7 +370,14 @@ def proved_requirements() -> Optional[Dict[str, Any]]:
 
 
 def lab_1_complete() -> bool:
-    """Task 1A's check passes now too, read live, so a broken vector search shows no row."""
+    """Task 1A's check passes now too, read live, so a broken vector search shows no row.
+
+    A caller that has just run Task 1A's check itself, such as the deploy's headless gate,
+    names its result in ``LAB_1A_RESULT_ENV`` so the live probe does not run a second time.
+    """
+    given = os.environ.get(LAB_1A_RESULT_ENV)
+    if given in ("passed", "failed"):
+        return given == "passed"
     import lab1_vector
 
     finding, _ = lab1_vector.run()

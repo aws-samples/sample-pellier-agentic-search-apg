@@ -447,23 +447,27 @@ def test_the_lab4_probe_review_is_flagged_so_the_desk_names_its_real_origin() ->
     assert payload["decidedByName"] == "lab4-policy-check"
 
 
-@pytest.mark.parametrize(("record", "aurora", "evidence"), [
+_ANSWERED = json.dumps({"outcome": "allowed", "policy": "ALLOW"})
+
+
+@pytest.mark.parametrize(("record", "attempt", "aurora", "evidence"), [
     # The receipt write failed after the credit committed (review, 2026-10-22).
     ({"readable": True, "creditRows": 1, "auditRows": 0, "appliedAuditRows": 0},
-     "PERMITTED", "RECEIPT_MISSING"),
+     None, "PERMITTED", "RECEIPT_MISSING"),
     # A failed attempt, then the credit: two audit rows, one applied.
     ({"readable": True, "creditRows": 1, "auditRows": 2, "appliedAuditRows": 1},
-     "PERMITTED", "RECEIPTED"),
+     None, "PERMITTED", "RECEIPTED"),
+    # No stored answer and no rows: nothing settles the key, so nothing is claimed.
     ({"readable": True, "creditRows": 0, "auditRows": 0, "appliedAuditRows": 0},
-     "NOT_REACHED", "NO_EXECUTION"),
+     None, "OUTCOME_UNKNOWN", "PENDING"),
     ({"readable": True, "creditRows": 0, "auditRows": 1, "appliedAuditRows": 0,
       "lastResult": {"status": "error", "sqlstate": "23514", "message": "limit"}},
-     "DENIED", "ATTEMPT_RECEIPT"),
+     _ANSWERED, "DENIED", "ATTEMPT_RECEIPT"),
     ({"readable": False, "creditRows": 0, "auditRows": 0, "appliedAuditRows": 0},
-     "OUTCOME_UNKNOWN", "PENDING"),
+     _ANSWERED, "OUTCOME_UNKNOWN", "PENDING"),
 ])
-def test_a_committed_credit_outranks_a_missing_receipt(record, aurora, evidence) -> None:
-    row = {"execution_turn_id": "turn-x", "last_attempt": None}
+def test_a_committed_credit_outranks_a_missing_receipt(record, attempt, aurora, evidence) -> None:
+    row = {"execution_turn_id": "turn-x", "last_attempt": attempt}
     axes = operator_module._assurance_from_record("confirmed", row, record)
     assert (axes["aurora"], axes["evidence"]) == (aurora, evidence)
 
@@ -481,8 +485,57 @@ def test_a_reload_reads_the_aurora_axis_with_the_live_classifier(last_result, au
 
     record = {"readable": True, "creditRows": 0, "auditRows": 1, "appliedAuditRows": 0,
               "lastResult": last_result}
-    row = {"execution_turn_id": "turn-x", "last_attempt": None}
+    row = {"execution_turn_id": "turn-x", "last_attempt": _ANSWERED}
     axes = operator_module._assurance_from_record("confirmed", row, record)
     assert axes["aurora"] == aurora
     if last_result:
         assert axes["aurora"] == ge.classify_aurora(last_result)[0]
+
+
+@pytest.mark.parametrize(("outcome", "aurora", "evidence"), [
+    ("failed", "OUTCOME_UNKNOWN", "PENDING"),
+    ("started", "OUTCOME_UNKNOWN", "PENDING"),
+    ("refused", "NOT_REACHED", "NO_EXECUTION"),
+    ("denied", "NOT_REACHED", "POLICY_PROOF"),
+])
+def test_a_call_that_never_answered_is_not_read_as_nothing_written(
+    outcome: str, aurora: str, evidence: str,
+) -> None:
+    """A lost reply may still commit: no rows yet is unknown, not proof the write never ran."""
+    record = {"readable": True, "creditRows": 0, "auditRows": 0, "appliedAuditRows": 0}
+    row = {"execution_turn_id": "turn-x",
+           "last_attempt": json.dumps({"outcome": outcome, "policy": "EVALUATION_INCOMPLETE"})}
+    axes = operator_module._assurance_from_record("confirmed", row, record)
+    assert (axes["aurora"], axes["evidence"]) == (aurora, evidence)
+
+
+# ---------------------------------------------------------------------------
+# Queue cost: the evidence reads are batched
+# ---------------------------------------------------------------------------
+
+
+class CountingEvidenceDb(FakeReviewDb):
+    """Answers the batched evidence statement: one applied credit and audit row per key."""
+
+    async def fetch_all(self, query: str, *params: Any) -> List[Dict[str, Any]]:
+        if "= ANY(" in query and "FROM pellier.tool_audit" in query:
+            self.statements.append(query)
+            return [{"idempotency_key": key, "credit_ids": [1], "amount_cents": 10000,
+                     "audit_ids": [2], "applied_ids": [2], "applied_caller": "gateway",
+                     "first_caller": "gateway", "last_result": {"status": "success"}}
+                    for key in params[0]]
+        return await super().fetch_all(query, *params)
+
+
+@pytest.mark.parametrize(("executed", "statements"), [(0, 2), (1, 3), (10, 3), (50, 3)])
+def test_the_queue_reads_evidence_once_however_many_reviews_ran(
+    executed: int, statements: int,
+) -> None:
+    db = CountingEvidenceDb()
+    for n in range(executed):
+        db.add_pending(status="approved", decided_by="sub-nadia",
+                       execution_turn_id=f"turn-{n}", action_hash=f"{n:064x}")
+    body = build_client(db).get("/api/operator/reviews").json()
+    assert body["total"] == executed
+    assert len(db.statements) == statements
+    assert all(r["execution"] is not None for r in body["reviews"]) or executed == 0

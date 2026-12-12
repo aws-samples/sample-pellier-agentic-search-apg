@@ -76,10 +76,51 @@ class TestTriageFallsThrough:
             "best linen shirt for travel",
             "",  # empty query
             "    ",  # whitespace
+            # A greeting, thanks or capability phrase around a real request
+            # is the request: the Router sends it to its agent.
+            "Hi, is the Hadley Linen Shirt in stock?",
+            "Thanks, show me my orders.",
+            "What can you do about a damaged order?",
+            "hi, can you find me a linen shirt for summer weddings please",
+            "hello, who are you shipping my order with",
+            "thanks, that's great, and is it in stock?",
+            "thank you for the help with my return, where is it now",
+            # An answer to the agent's own question is not small talk.
+            "ok",
+            "perfect",
+            "great",
+            # A name the store cannot tell from a product word reaches the agent.
+            "Hi Anna",
+            "Pellier",
+            "Pellier, show me vases",
+            "great, pellier",
         ],
     )
     def test_real_queries_are_not_triaged(self, query: str) -> None:
         assert classify_triage(query) is None
+
+
+@pytest.mark.parametrize(("query", "bucket"), [
+    ("Thanks for the help", "thanks"),
+    ("thanks so much for your help!", "thanks"),
+    ("thanks, that's great", "thanks"),
+    ("That's perfect, thank you", "thanks"),
+    ("thanks, bye", "thanks"),
+    ("thank you \u2013 that helps", "thanks"),
+    ("bye", "thanks"),
+    ("Goodbye!", "thanks"),
+    ("Hi Pellier", "greeting"),
+    ("hi, who are you?", "greeting"),
+    ("who are you pellier?", "meta"),
+    ("what can i ask you", "meta"),
+    ("What can I ask you about?", "meta"),
+    ("Thanks, Pellier!", "thanks"),
+    ("who are you, pellier?", "meta"),
+    ("Hi, Pellier", "greeting"),
+])
+def test_a_wholly_social_message_is_answered_without_a_model(query: str, bucket: str) -> None:
+    """Every clause is a greeting, thanks, farewell or capability question."""
+    assert classify_triage(query) == bucket
 
     def test_long_query_starting_with_hi_is_not_triaged(self) -> None:
         """Long queries that happen to start with 'hi' are real

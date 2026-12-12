@@ -406,3 +406,94 @@ def test_no_engine_has_its_own_exit_code_apart_from_a_wrong_project(tmp_path, mo
     code = tool.main(["--restore-shipped", "--project", str(tmp_path / "missing")])
     assert code == 2
     assert "no AgentCore CLI project" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# Lab 4's statement: the live policy, not the local file, decides what is restored
+# ---------------------------------------------------------------------------
+
+_GATEWAY_ARN = "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/gw-x"
+
+
+def _starter_statement() -> str:
+    """Lab 4's starter, rendered the way the project declares it."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "deploy"))
+    from render_agentcore_project import CREDIT_LIMIT_STARTER, credit_limit_policy
+
+    source = Path(__file__).resolve().parents[3] / CREDIT_LIMIT_STARTER
+    return credit_limit_policy(gateway_arn=_GATEWAY_ARN, source=source)["statement"]
+
+
+def _lab4_project(tmp_path: Path) -> Path:
+    """A project whose file already declares Lab 4's starter, as a failed deploy leaves it."""
+    import json
+
+    project = _write_project(tmp_path, gateway_mode="ENFORCE", policy_mode="ACTIVE")
+    config_path = project / "agentcore" / "agentcore.json"
+    config = json.loads(config_path.read_text())
+    config["policyEngines"][0]["policies"] = [
+        {"name": "base", "enforcementMode": "ACTIVE",
+         "statement": ("permit(principal, action, resource == "
+                       f'AgentCore::Gateway::"{_GATEWAY_ARN}");')},
+        {"name": "credit_limit", "enforcementMode": "ACTIVE", "statement": _starter_statement()},
+    ]
+    config_path.write_text(json.dumps(config))
+    return project
+
+
+def _live(name: str, statement: str) -> Dict[str, Any]:
+    policy = _policy(name)
+    policy["definition"] = {"policy": {"statement": statement}}
+    return policy
+
+
+def _lab4_cluster(tool, tmp_path, monkeypatch, live_statement: str):
+    monkeypatch.setattr(tool.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(tool, "deployability", lambda *_a, **_k: None)
+    monkeypatch.setattr(tool, "_caller_account", lambda: None)
+    project = _lab4_project(tmp_path)
+    client = _FakeControlPlane(
+        [_live("base", "permit(principal, action, resource);"),
+         _live("credit_limit", live_statement)],
+        _gateway(),
+    )
+    return project, client
+
+
+def test_restore_shipped_deploys_when_the_live_rule_is_not_the_starter(tmp_path, monkeypatch):
+    """A file that already declares the starter does not prove the engine holds it."""
+    tool = _load_tool()
+    project, client = _lab4_cluster(tool, tmp_path, monkeypatch, "SOLVED")
+    starter = _starter_statement()
+    deploys: List[int] = []
+
+    def deploy(_project):
+        deploys.append(1)
+        client._policies["credit_limit-abc123"]["definition"] = {"policy": {"statement": starter}}
+        return 0, ""
+
+    monkeypatch.setattr(tool, "deploy", deploy)
+
+    assert tool._restore_shipped(project, client, "engine", "gw") == 0
+    assert deploys == [1]
+
+
+def test_restore_shipped_fails_when_the_live_rule_never_converges(tmp_path, monkeypatch, capsys):
+    tool = _load_tool()
+    project, client = _lab4_cluster(tool, tmp_path, monkeypatch, "SOLVED")
+    monkeypatch.setattr(tool, "deploy", lambda _p: (0, ""))
+
+    assert tool._restore_shipped(project, client, "engine", "gw") == 1
+    assert "credit_limit: live statement is not the wanted one" in capsys.readouterr().err
+
+
+def test_restore_shipped_leaves_a_live_starter_alone_whatever_its_layout(tmp_path, monkeypatch):
+    """The starter's comments and line breaks are not part of the comparison."""
+    tool = _load_tool()
+    project, client = _lab4_cluster(tool, tmp_path, monkeypatch, "placeholder")
+    starter = _starter_statement()
+    reflowed = "// a header the service may drop\n" + starter.replace("\n", "\n    ")
+    client._policies["credit_limit-abc123"]["definition"] = {"policy": {"statement": reflowed}}
+    monkeypatch.setattr(tool, "deploy", lambda _p: pytest.fail("a live starter needs no deploy"))
+
+    assert tool._restore_shipped(project, client, "engine", "gw") == 0

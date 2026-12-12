@@ -435,6 +435,18 @@ def shopper_stated_ceiling(value: Any) -> bool:
 
 
 _DEPARTMENT_FILLER = {"and", "the", "of"}
+# Words that turn a department the shopper names into one they refuse.
+_DEPARTMENT_REFUSALS = frozenset({"no", "nothing", "without", "except", "excluding"})
+
+
+def _asks_for(text: str, word: str) -> bool:
+    """Whether ``text`` names ``word`` as a whole word, without negating or refusing it."""
+    for match in re.finditer(rf"\b{re.escape(word)}s?\b", text):
+        clause = _CLAUSE_BREAK.split(text[:match.start()])[-1]
+        before = {token.strip("\"'()") for token in clause.split()[-_NEGATION_REACH:]}
+        if not _negated(text, match.start()) and not before & _DEPARTMENT_REFUSALS:
+            return True
+    return False
 
 
 def shopper_named_department(department: Any) -> bool:
@@ -442,8 +454,9 @@ def shopper_named_department(department: Any) -> bool:
 
     A browse the shopper asked for in this message ("what is good in Kitchen and
     table?") may look outside a department they required earlier; one only the
-    agent chose may not. Any significant word of the department counts. Outside
-    a bound turn it is False.
+    agent chose may not. Any significant word of the department counts, as a
+    whole word the shopper does not refuse: "a new homeowner" and "no Home
+    products" ask for nothing in Home. Outside a bound turn it is False.
     """
     scope = _turn.get()
     if scope is None:
@@ -451,7 +464,7 @@ def shopper_named_department(department: Any) -> bool:
     words = [word for word in re.findall(r"[a-z]+", str(department or "").lower())
              if word not in _DEPARTMENT_FILLER]
     text = scope.message.lower()
-    return any(re.search(rf"\b{re.escape(word)}", text) for word in words)
+    return any(_asks_for(text, word) for word in words)
 
 
 def shopper_never_said(kind: str, value: Any) -> bool:
@@ -487,12 +500,61 @@ def shopper_never_said(kind: str, value: Any) -> bool:
     return False
 
 
-def remember_turn() -> None:
-    """Keep the bound turn's merged reading for the session's next turn."""
+def _words_reading(message: str) -> Dict[str, Any]:
+    """What the shopper's words alone state, with no model reading: the lowest ceiling named."""
+    stated = _stated_limits(message)
+    return {"price_max_usd": min(stated) if stated else None}
+
+
+def _in_force(scope: TurnScope) -> ActiveRequirements:
+    """The requirements before this message: the session's, or rebuilt from the earlier words.
+
+    The session store is process-local and capped, so a session it no longer holds is read
+    again from the shopper's earlier messages, in order, with the same merge.
+    """
+    if scope.session_id and _key(scope.principal, scope.session_id) in _by_session:
+        return active(scope.session_id, scope.principal)
+    before = ActiveRequirements()
+    for message in scope.earlier:
+        merged, _ = merge(_words_reading(message), before=before, message=message)
+        before = remember(None, merged)
+    return before
+
+
+def _turn_reading(scope: TurnScope) -> Dict[str, Any]:
+    """The turn's reading: a catalog tool's merged one, else the words merged over what holds."""
+    if scope.reading is not None:
+        return dict(scope.reading)
+    merged, _ = merge(_words_reading(scope.message), before=_in_force(scope),
+                      message=scope.message)
+    return merged
+
+
+def turn_ceiling() -> Optional[float]:
+    """The price ceiling every product card in this turn keeps; ``None`` when there is none.
+
+    Once a catalog tool has read the turn, this is its plan's ceiling, so a card never answers
+    to a different budget from the search. A turn with no search (a follow-up on earlier cards)
+    keeps the ceiling in force: one stated now replaces it, and a release clears it.
+    Outside a bound turn there is none.
+    """
     scope = _turn.get()
-    if scope is None or scope.reading is None:
+    if scope is None:
+        return None
+    price = _turn_reading(scope).get("price_max_usd")
+    return float(price) if price is not None else None
+
+
+def remember_turn() -> None:
+    """Keep the bound turn's reading for the session's next turn.
+
+    A turn no catalog tool read keeps what its words change: a ceiling it states, or a limit
+    it releases, so the next planned search starts from what the shopper last said.
+    """
+    scope = _turn.get()
+    if scope is None:
         return
-    remember(scope.session_id, scope.reading, principal=scope.principal)
+    remember(scope.session_id, _turn_reading(scope), principal=scope.principal)
 
 
 def managed_turn_requirements() -> Dict[str, Any]:

@@ -58,7 +58,7 @@ task letter.
 | 2B | `workshop/lab-2-check-stock.sql`, `Stock check - not carried` (its SQL file prints `Lab 2B function check passed`) | `uv run scripts/lab2_check.py --task 2B` | `Lab 2B check passed` |
 | 3A | `scripts/deploy/gateway_tool_schemas.py`, `Gateway - published tools`; `services/agentcore_gateway.py`, `Support agent - Gateway tools` | `uv run scripts/lab3_check.py --task 3A`, which sends a ticket read that names Jessica through the checkout's binding | `Lab 3A check passed` |
 | 3B | `workshop/lab-3-row-ownership.sql`, `Row ownership - predicate` (its SQL file prints `Lab 3B predicate check passed`) | `uv run scripts/lab3_check.py --task 3B` | `Lab 3B check passed` |
-| 4A | `policies/credit_limit.cedar`, the final `unless` block | `uv run scripts/lab4_check.py --task 4A` | `Lab 4A check passed` |
+| 4A | `policies/credit_limit.cedar`, the final `unless` block | `uv run scripts/lab4_check.py --task 4A` | `Lab 4A check passed` once Nadia pays Jessica's credit (`Lab 4A check not finished` before) |
 | 4B | `workshop/lab-4-credit-writer.sql`, `Credit writer - privileges` (its SQL file prints `Lab 4B privileges check passed`) | `uv run scripts/lab4_check.py --task 4B` | `Lab 4B check passed` |
 
 Lab 1's optional Go deeper keeps the RRF fusion file (`workshop/lab-1-fusion.sql`, region

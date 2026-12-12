@@ -8,7 +8,7 @@ from services.chat import EnhancedChatService
 
 
 def test_profile_event_matches_its_contract() -> None:
-    source = inspect.getsource(EnhancedChatService.chat_stream)
+    source = inspect.getsource(EnhancedChatService._stream_turn)
 
     assert '"type": "aurora_profile_context"' in source
     assert '"profile": {' in source
@@ -18,7 +18,7 @@ def test_profile_event_matches_its_contract() -> None:
 
 
 def test_legacy_profile_event_shape_is_absent() -> None:
-    source = inspect.getsource(EnhancedChatService.chat_stream)
+    source = inspect.getsource(EnhancedChatService._stream_turn)
 
     assert '"type": "memory_context"' not in source
     assert '"facts_loaded"' not in source

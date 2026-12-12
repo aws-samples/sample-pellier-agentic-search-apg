@@ -177,7 +177,8 @@ export interface OperatorExecutionResult {
  * that evidence.
  */
 export interface LastAttempt {
-  outcome: 'allowed' | 'denied' | 'refused' | 'failed'
+  /** `started`: the desk sent the call and no answer is stored yet. */
+  outcome: 'allowed' | 'denied' | 'refused' | 'failed' | 'started'
   at: string
   idempotencyKey: string
   rail: 'gateway-mcp' | 'in-process' | 'refused'

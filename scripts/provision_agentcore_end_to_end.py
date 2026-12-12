@@ -47,6 +47,7 @@ from wait_progress import Progress  # noqa: E402
 import workshop_check  # noqa: E402
 import deploy_lambda  # noqa: E402
 import deploy_lock  # noqa: E402
+from lab1_retry import LAB_1A_RESULT_ENV  # noqa: E402
 from gateway_tool_schemas import (  # noqa: E402
     STAFF_ONLY_GATEWAY_TOOLS,
     TOOL_SCHEMAS,
@@ -1490,6 +1491,39 @@ def _record_synth_retry(root: Path, command: str, found: str) -> None:
         print(f"Could not keep this retry in {root.parent / SYNTH_RETRIES} ({exc}).", flush=True)
 
 
+# The declaration last deployed, kept beside the CLI project (never inside agentcore/, which
+# the CLI reads) while an update runs. The update overwrites agentcore.json before its deploys
+# finish, and a kill runs no cleanup, so a retry reads the deployed declaration from here.
+LAST_DEPLOYED = ".pellier-last-deployed.json"
+
+
+def _declared_policies(declaration: dict[str, Any], engine_name: str) -> set[str]:
+    engine = next((item for item in declaration.get("policyEngines") or []
+                   if item.get("name") == engine_name), {})
+    return {policy["name"] for policy in engine.get("policies") or []}
+
+
+def _last_deployed(root: Path, active: set[str], engine_name: str) -> dict[str, Any]:
+    """The declaration the live project was last deployed from.
+
+    agentcore.json when it declares every active policy: the last run's deploys landed, even
+    one whose CLI was killed while CloudFormation finished. Otherwise the record a killed run
+    kept of the declaration it started from, when there is one.
+    """
+    current = json.loads((root / "agentcore" / "agentcore.json").read_text())
+    kept = root / LAST_DEPLOYED
+    if active <= _declared_policies(current, engine_name) or not kept.is_file():
+        return current
+    return json.loads(kept.read_text())
+
+
+def _keep_last_deployed(root: Path, declaration: dict[str, Any]) -> None:
+    """Write the kept record whole or not at all: a kill mid-write leaves the old one."""
+    staging = root / (LAST_DEPLOYED + ".tmp")
+    staging.write_text(json.dumps(declaration, indent=2) + "\n")
+    os.replace(staging, root / LAST_DEPLOYED)
+
+
 def _deploy_cli_project(
     *,
     repo: Path,
@@ -1528,6 +1562,9 @@ def _deploy_cli_project(
         "identity": identity,
     }
 
+    # This run redeploys the whole project, so a record a killed reset left no longer
+    # describes it; kept through a failure here, a later reset would trust it.
+    (root / LAST_DEPLOYED).unlink(missing_ok=True)
     render_project(**common, include_policies=False)
     _agentcore(root, "validate", env=env)
     _agentcore(root, "deploy", "--yes", "--json", env=env)
@@ -2930,11 +2967,19 @@ def _edited_outside_region(yours: Path, supplied: Path) -> bool:
 
 
 def _lab1_checks_failing(repo: Path, env: dict[str, str]) -> list[str]:
-    """The Lab 1 tasks whose check, the command the guide gives, does not pass here."""
-    return [task for task in ("1A", "1B")
-            if subprocess.run([sys.executable, str(repo / "scripts" / "lab1_check.py"),
-                               "--task", task], cwd=repo, env=env, capture_output=True,
-                              text=True).returncode != 0]
+    """The Lab 1 tasks whose check, the command the guide gives, does not pass here.
+
+    Task 1A runs once. Its result goes to Task 1B's check, which would otherwise run the live
+    1A probe again for a summary this gate discards.
+    """
+    def passes(task: str, extra: dict[str, str]) -> bool:
+        return subprocess.run(
+            [sys.executable, str(repo / "scripts" / "lab1_check.py"), "--task", task],
+            cwd=repo, env={**env, **extra}, capture_output=True, text=True).returncode == 0
+
+    vector_passes = passes("1A", {})
+    retry_passes = passes("1B", {LAB_1A_RESULT_ENV: "passed" if vector_passes else "failed"})
+    return [task for task, ok in (("1A", vector_passes), ("1B", retry_passes)) if not ok]
 
 
 def _ship_lab1_search(
@@ -3112,7 +3157,8 @@ def _redeploy_participant_edits(
         region=region, policy_engine_id=str(policy_state["policyEngineId"])
     )
     config_path = root / "agentcore" / "agentcore.json"
-    previous = json.loads(config_path.read_text())
+    previous = _last_deployed(root, active_policies, identity.policy_engine_name)
+    _keep_last_deployed(root, previous)
     render_project(
         repo=repo,
         account_id=account_id,
@@ -3167,6 +3213,7 @@ def _redeploy_participant_edits(
     progress.begin(final[0], typical=STEP_SECONDS["deploy"], done=final[1])
     _agentcore(root, "validate", env=env)
     _agentcore(root, "deploy", "--yes", "--json", env=env)
+    (root / LAST_DEPLOYED).unlink(missing_ok=True)
     progress.end()
     return root, _read_deployed_state(root)
 
@@ -3181,13 +3228,34 @@ def _retire_policies(
     env: dict[str, str],
     progress: Progress,
 ) -> None:
-    """Deploy the last project without ``missing``, schemas unchanged; leave ``desired`` on disk."""
-    previous_engine = next(
-        (item for item in previous.get("policyEngines") or []
-         if item.get("name") == identity.policy_engine_name),
-        {"policies": []},
-    )
-    declared = {policy["name"] for policy in previous_engine.get("policies") or []}
+    """Deploy the last project without ``missing``, schemas unchanged; leave ``desired`` on disk.
+
+    ``previous`` is the last confirmed declaration. A failed check or deploy puts it back on
+    disk, and ``LAST_DEPLOYED`` keeps it through a kill, so a retry still finds the retiring
+    policies declared and can finish the reset; ``desired`` is written only after the retiring
+    deploy succeeded.
+    """
+    config_path = root / "agentcore" / "agentcore.json"
+    try:
+        _deploy_without(root, previous, missing, identity=identity, env=env, progress=progress)
+    except BaseException:
+        config_path.write_text(json.dumps(previous, indent=2) + "\n")
+        raise
+    config_path.write_text(json.dumps(desired, indent=2) + "\n")
+    progress.end()
+
+
+def _deploy_without(
+    root: Path,
+    previous: dict[str, Any],
+    missing: set[str],
+    *,
+    identity: DeploymentIdentity,
+    env: dict[str, str],
+    progress: Progress,
+) -> None:
+    """Validate and deploy ``previous`` minus the ``missing`` policies, schemas unchanged."""
+    declared = _declared_policies(previous, identity.policy_engine_name)
     if foreign := missing - declared:
         raise RuntimeError(
             "Starter render would remove active policies: " + ", ".join(sorted(foreign))
@@ -3206,13 +3274,9 @@ def _retire_policies(
                  + ", ".join(sorted(missing))), flush=True)
     progress.begin("Retiring those policies", typical=STEP_SECONDS["deploy"],
                    done="Retired the policies the original files no longer declare")
-    try:
-        config_path.write_text(json.dumps(retiring, indent=2) + "\n")
-        _agentcore(root, "validate", env=env)
-        _agentcore(root, "deploy", "--yes", "--json", env=env)
-    finally:
-        config_path.write_text(json.dumps(desired, indent=2) + "\n")
-    progress.end()
+    config_path.write_text(json.dumps(retiring, indent=2) + "\n")
+    _agentcore(root, "validate", env=env)
+    _agentcore(root, "deploy", "--yes", "--json", env=env)
 
 
 # A ready participant deploy moves the storefront onto the agents it just deployed. The move

@@ -348,7 +348,11 @@ def test_a_failing_run_keeps_the_predicate_an_earlier_run_deployed(  # noqa: F81
 
 
 def _jessicas_credit(conn: Any) -> str:
-    """Nadia's approval of Jessica's real case, executed once, as the desk writes it."""
+    """Nadia's approval of Jessica's real case, executed once, as the desk writes it.
+
+    The module's tests share one database, and the desk reopens the same review: once her
+    credit is written, a second call returns its key and decides and writes nothing again.
+    """
     from services import store_tools
 
     reason = "Two returned items, received"
@@ -356,18 +360,21 @@ def _jessicas_credit(conn: Any) -> str:
         _run(conn), customer_id=JESSICA, amount_cents=10000, reason=reason,
         source_turn_id=None, requested_by_sub="sub-nadia", requester_kind="operator",
         order_ids=[20, 21])
-    conn.execute("UPDATE pellier.approvals SET status = 'approved', decided_by = 'sub-nadia', "
-                 "decided_at = now() WHERE id = %s", (review.id,))
     hash_ = conn.execute("SELECT action_hash FROM pellier.approvals WHERE id = %s",
                          (review.id,)).fetchone()["action_hash"]
     key = store_tools.execution_idempotency_key(review.id, hash_)
+    if conn.execute("SELECT 1 FROM pellier.store_credits WHERE idempotency_key = %s",
+                    (key,)).fetchone():
+        return key
+    conn.execute("UPDATE pellier.approvals SET status = 'approved', decided_by = 'sub-nadia', "
+                 "decided_at = now() WHERE id = %s", (review.id,))
     result = store_tools.give_store_credit(_run(conn), customer_id=JESSICA, amount_cents=10000,
                                            reason=reason, idempotency_key=key,
                                            issued_by="sub-nadia")
     assert result["status"] == "success", result
     conn.execute("INSERT INTO pellier.tool_audit "
                  "(session_id, tool, caller, args, result, latency_ms) "
-                 "VALUES ('turn-desk', 'give_store_credit', 'sub-nadia', %s::jsonb, "
+                 "VALUES ('turn-desk', 'give_store_credit', 'gateway', %s::jsonb, "
                  "'{\"status\": \"success\"}', 7)", (json.dumps({"idempotency_key": key}),))
     return key
 

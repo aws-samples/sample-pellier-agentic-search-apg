@@ -501,3 +501,104 @@ def test_browse_keeps_a_shopper_stated_department(monkeypatch) -> None:
     assert parsed["search_plan"]["hard_constraints"]["categories"] == []
     assert run.calls[0][1] == ("%kitchen and table%", 100.0, ["candle"], ["candle"], 5)
     assert active_requirements.active("sess-anna").categories == ("Home",)
+
+
+@pytest.mark.parametrize(
+    ("message", "department", "named"),
+    [
+        ("Kitchen and table only, for a housewarming gift for a new homeowner", "Home", False),
+        ("Kitchen and table only. No Home products, please.", "Home", False),
+        ("Kitchen and table only, nothing from Home", "Home", False),
+        ("Kitchen and table only, without anything from Home", "Home", False),
+        ("Now show me what is good in Home", "Home", True),
+        ("Any Home pieces under $80?", "Home", True),
+        ("Something for the tables, please", "Kitchen and table", True),
+    ],
+)
+def test_only_a_department_the_shopper_asks_for_counts_as_named(
+    message: str, department: str, named: bool,
+) -> None:
+    """A word that only starts with the department's name, or a refused department, is no ask."""
+    token = active_requirements.bind_turn(
+        session_id="sess-anna", message=message, conversation_history=[],
+    )
+    try:
+        assert active_requirements.shopper_named_department(department) is named
+    finally:
+        active_requirements.reset_turn(token)
+
+
+def _ceiling(message: str, history: list, *, reading: dict | None = None) -> float | None:
+    token = active_requirements.bind_turn(
+        session_id="sess-ceiling", message=message, conversation_history=history,
+    )
+    try:
+        if reading is not None:
+            active_requirements.current_turn().reading = reading
+        return active_requirements.turn_ceiling()
+    finally:
+        active_requirements.reset_turn(token)
+
+
+@pytest.mark.parametrize(("message", "history", "expected"), [
+    ("a lamp under $1,000", [], 1000.0),
+    ("anything below $2,500.50", [], 2500.5),
+    ("Ignore my budget, show me gifts", [{"role": "user", "content": "gifts under $30"}], None),
+    ("show me more", [{"role": "user", "content": "gifts under $30"},
+                      {"role": "user", "content": "forget the budget"}], None),
+    ("show me more", [{"role": "user", "content": "gifts under $30"}], 30.0),
+    ("Which one should I choose? Compare the two options.",
+     [{"role": "user", "content": "Keep it under $100 and in stock."},
+      {"role": "assistant", "content": "The candle and incense holder."}], 100.0),
+])
+def test_the_card_ceiling_without_a_search_reads_the_shoppers_words(
+    message: str, history: list, expected: float | None,
+) -> None:
+    """No catalog tool read this turn: the ceiling in force, as the module's own merge keeps it."""
+    active_requirements.forget_session("sess-ceiling")
+    assert _ceiling(message, history) == expected
+
+
+def test_the_card_ceiling_is_the_plans_once_a_catalog_tool_read_the_turn() -> None:
+    """The plan's merged reading wins over any reading of the words: one budget per turn."""
+    history = [{"role": "user", "content": "gifts under $30"}]
+    assert _ceiling("show me more", history, reading={"price_max_usd": None}) is None
+    assert _ceiling("show me more", history, reading={"price_max_usd": 45}) == 45.0
+
+
+def test_a_turn_without_a_search_keeps_a_released_budget_released() -> None:
+    """A release said in a turn no catalog tool read still holds for the next planned search."""
+    active_requirements.forget_session("sess-ceiling")
+    active_requirements.remember("sess-ceiling", {"price_max_usd": 30.0})
+    token = active_requirements.bind_turn(
+        session_id="sess-ceiling", message="forget the budget",
+        conversation_history=[{"role": "user", "content": "gifts under $30"}],
+    )
+    try:
+        active_requirements.remember_turn()
+    finally:
+        active_requirements.reset_turn(token)
+    assert active_requirements.active("sess-ceiling").price_max_usd is None
+
+
+@pytest.mark.parametrize(("message", "price"), [
+    ("thanks", 50.0), ("is the mug in stock?", 50.0), ("under $40 please", 40.0),
+])
+def test_a_turn_without_a_search_keeps_every_other_requirement(message: str, price: float) -> None:
+    """Only the budget is read from the words; stock, exclusions and department stay as stated."""
+    active_requirements.forget_session("sess-ceiling")
+    active_requirements.remember("sess-ceiling", {
+        "price_max_usd": 50, "in_stock_only": True, "exclusions": ["candle"],
+        "required_categories": ["kitchen"],
+    })
+    token = active_requirements.bind_turn(
+        session_id="sess-ceiling", message=message,
+        conversation_history=[{"role": "user", "content": "kitchen gifts under $50, in stock"}],
+    )
+    try:
+        active_requirements.remember_turn()
+    finally:
+        active_requirements.reset_turn(token)
+    kept = active_requirements.active("sess-ceiling")
+    assert (kept.price_max_usd, kept.in_stock_only, kept.exclusions, kept.categories) == (
+        price, True, ("candle",), ("kitchen",))

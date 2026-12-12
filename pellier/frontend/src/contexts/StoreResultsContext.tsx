@@ -25,7 +25,9 @@
  *     without repeats. A pick no result of the turn holds is not shown, and
  *     the page never reads anything but the turn's ids;
  *   - the turn ends without a search: the page is as it was before the turn;
- *   - the turn fails: the page is as it was, with a calm notice.
+ *   - the turn fails: the page is as it was, with a calm notice;
+ *   - a typed turn and a relayed one may overlap: the page follows the one that
+ *     started last, and a step, status or end that names another turn is ignored.
  *
  * "Show the whole store" and the pellier. wordmark return to the store grid
  * and leave the conversation alone. A new shopper starts clean.
@@ -97,6 +99,8 @@ export type ResultsView =
   | { kind: 'results'; query: string; shown: ShownResult | null }
 
 interface RunningTurn {
+  /** The turn's identity from its `start`; events that name another turn are not its own. */
+  id: string | undefined
   query: string
   /** What the page showed before the turn, restored when it shows no result. */
   previous: ResultsView
@@ -269,6 +273,12 @@ function onEnd(state: State, outcome: 'complete' | 'failed' | 'stopped', answerP
   return { ...ended, view: { kind: 'results', query: turn.query, shown: shownFor(turn, choice, picks) } }
 }
 
+/** The event names a turn, and the running turn is a different one. */
+function isAnotherTurn(state: State, turnId: string | undefined): boolean {
+  const running = state.turn?.id
+  return turnId !== undefined && running !== undefined && turnId !== running
+}
+
 function reducer(state: State, action: Action): State {
   if (action.type === 'reset') return INITIAL
   if (action.type === 'clear') {
@@ -276,6 +286,7 @@ function reducer(state: State, action: Action): State {
     return { ...state, view: { kind: 'store' }, turn, failed: false, storeVisits: state.storeVisits + 1 }
   }
   const { event } = action
+  if (event.type !== 'start' && isAnotherTurn(state, event.turnId)) return state
   switch (event.type) {
     case 'start': {
       // The grid gives way only once the Router sends the turn to the Catalog
@@ -284,6 +295,7 @@ function reducer(state: State, action: Action): State {
       return {
         view: state.view,
         turn: {
+          id: event.turnId,
           query: event.query,
           previous: state.view,
           candidates: [],

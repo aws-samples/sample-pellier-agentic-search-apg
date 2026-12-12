@@ -71,17 +71,44 @@ class FakeCredit:
 
 
 class FakeDb:
-    """Records statements so the tests can assert what did NOT run."""
+    """Records statements so the tests can assert what did NOT run.
 
-    def __init__(self, *, existing_execution_turn: Optional[str] = None) -> None:
+    It also holds the two evidence tables: a credit the function applied, the
+    in-process audit insert, and rows a test puts there for the Lambda. Unread
+    or unreadable tables are never a zero, so a fake that cannot answer the
+    evidence reads would leave every outcome unknown.
+    """
+
+    def __init__(self, *, existing_execution_turn: Optional[str] = None, credits: int = 0,
+                 audits: Optional[List[Dict[str, Any]]] = None, unreadable: bool = False,
+                 last_attempt: Optional[Dict[str, Any]] = None) -> None:
         self.existing_execution_turn = existing_execution_turn
         self.statements: List[str] = []
         self.claimed_turns: List[str] = []
         self.last_attempts: List[Dict[str, Any]] = []
         self.writer_statements: List[str] = []
+        self.credit_rows = [{"credit_id": 3 + n, "amount_cents": 2500} for n in range(credits)]
+        self.audit_rows = list(audits or [])
+        self.unreadable = unreadable
+        self.initial_attempt = last_attempt
+
+    @property
+    def stored_attempt(self) -> Optional[Dict[str, Any]]:
+        return self.last_attempts[-1] if self.last_attempts else self.initial_attempt
+
+    def lambda_wrote(self, envelope: Dict[str, Any]) -> None:
+        """The rows the Gateway Lambda leaves for one executed call."""
+        if envelope.get("status") == "success" and not envelope.get("idempotent_replay"):
+            self.credit_rows.append({"credit_id": 3 + len(self.credit_rows), "amount_cents": 2500})
+        self.audit_rows.append(_audit(7 + len(self.audit_rows), envelope))
 
     async def fetch_one(self, query: str, *params: Any) -> Optional[Dict[str, Any]]:
         self.statements.append(query)
+        if query.startswith("INSERT INTO pellier.tool_audit"):
+            import json
+
+            self.audit_rows.append(_audit(7 + len(self.audit_rows), json.loads(params[4])))
+            return {"audit_id": self.audit_rows[-1]["audit_id"]}
         if query.strip().startswith("UPDATE pellier.approvals"):
             if self.existing_execution_turn:
                 return None  # the WHERE ... IS NULL guard refuses a second claim
@@ -99,6 +126,10 @@ class FakeDb:
 
     async def fetch_all(self, query: str, *params: Any) -> List[Dict[str, Any]]:
         self.statements.append(query)
+        if "= ANY(" in query and "FROM pellier.tool_audit" in query:
+            if self.unreadable:
+                raise RuntimeError("connection reset")
+            return [evidence_row(key, self.credit_rows, self.audit_rows) for key in params[0]]
         if "SET last_attempt" in query:
             import json
 
@@ -119,7 +150,33 @@ class FakeDb:
         )
         if FakeCredit.raises is not None:
             raise FakeCredit.raises
-        return [{"result": dict(FakeCredit.envelope)}]
+        envelope = dict(FakeCredit.envelope)
+        if envelope.get("status") == "success" and not envelope.get("idempotent_replay"):
+            self.credit_rows.append({"credit_id": 3 + len(self.credit_rows), "amount_cents": 2500})
+        return [{"result": envelope}]
+
+
+def _audit(audit_id: int, result: Dict[str, Any]) -> Dict[str, Any]:
+    status = str(result.get("status") or "")
+    replay = "true" if result.get("idempotent_replay") else "false"
+    return {"audit_id": audit_id, "caller": "gateway", "status": status, "replay": replay,
+            "result": dict(result)}
+
+
+def evidence_row(key: str, credits: List[Dict[str, Any]],
+                 audits: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """One row of the batched evidence statement, built from per-table fake rows."""
+    applied = [a for a in audits if a.get("status") == "success" and a.get("replay") != "true"]
+    return {
+        "idempotency_key": key,
+        "credit_ids": [c["credit_id"] for c in credits] or None,
+        "amount_cents": credits[0]["amount_cents"] if credits else None,
+        "audit_ids": [a["audit_id"] for a in audits] or None,
+        "applied_ids": [a["audit_id"] for a in applied] or None,
+        "applied_caller": applied[0]["caller"] if applied else None,
+        "first_caller": audits[0]["caller"] if audits else None,
+        "last_result": audits[-1].get("result") if audits else None,
+    }
 
 
 @pytest.fixture(autouse=True)
@@ -149,7 +206,9 @@ def _governed(monkeypatch: pytest.MonkeyPatch, *, gateway_url: str = "https://gw
 
 
 def _gateway_returns(monkeypatch: pytest.MonkeyPatch, policy: str,
-                     envelope: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+                     envelope: Optional[Dict[str, Any]] = None,
+                     lambda_db: Optional["FakeDb"] = None) -> List[Dict[str, Any]]:
+    """Stub the Gateway. With ``lambda_db``, an allowed call leaves the Lambda's rows there."""
     calls: List[Dict[str, Any]] = []
 
     async def fake_gateway(**kwargs: Any):
@@ -157,8 +216,10 @@ def _gateway_returns(monkeypatch: pytest.MonkeyPatch, policy: str,
         if policy == ge.POLICY_DENY:
             return (ge.POLICY_DENY, {"status": "policy_denied",
                                      "denied_by": "agentcore_policy"}, "Cedar denied it.")
-        return (ge.POLICY_ALLOW, dict(envelope or {"status": "success", "credit_id": 9}),
-                "AgentCore Policy permitted the action.")
+        answer = dict(envelope or {"status": "success", "credit_id": 9})
+        if lambda_db is not None:
+            lambda_db.lambda_wrote(answer)
+        return (ge.POLICY_ALLOW, answer, "AgentCore Policy permitted the action.")
 
     monkeypatch.setattr(ge, "_execute_through_gateway", fake_gateway)
     return calls
@@ -488,10 +549,8 @@ def test_an_idempotency_conflict_is_a_database_refusal_not_a_permitted_write() -
     )
     assert state == ge.AURORA_DENIED
     assert "different" in note
-    assert (
-        ge.classify_evidence_for(ge.POLICY_ALLOW, state, {})
-        == ge.EVIDENCE_ATTEMPT_RECEIPT
-    )
+    assert _evidence_for_one_attempt_row(
+        {"status": "idempotency_conflict"}) == ge.EVIDENCE_ATTEMPT_RECEIPT
 
 
 def test_a_database_raised_integrity_violation_is_an_aurora_denial() -> None:
@@ -514,10 +573,7 @@ def test_a_database_raised_integrity_violation_is_an_aurora_denial() -> None:
     assert state == ge.AURORA_DENIED
     assert "23514" in note
     assert "exceeds the per-credit limit" in note, "the guard's own words must survive"
-    assert (
-        ge.classify_evidence_for(ge.POLICY_ALLOW, state, {"status": "error"})
-        == ge.EVIDENCE_ATTEMPT_RECEIPT
-    )
+    assert _evidence_for_one_attempt_row({"status": "error"}) == ge.EVIDENCE_ATTEMPT_RECEIPT
 
 
 def test_an_explicit_sqlstate_field_needs_no_message_parsing() -> None:
@@ -1091,6 +1147,14 @@ class _IdempotentDb(FakeDb):
         self.audit_rows: List[Dict[str, Any]] = []
         self.approved: List[str] = [CREDIT_HASH]
 
+    def _evidence(self, key: str) -> Dict[str, Any]:
+        credits = [{"credit_id": self.credits[key]["credit_id"], "amount_cents": 2500}] \
+            if key in self.credits else []
+        audits = [_audit(i + 1, {**a["result"]}) | {"caller": a["caller"]}
+                  for i, a in enumerate(self.audit_rows)
+                  if a["args"].get("idempotency_key") == key]
+        return evidence_row(key, credits, audits)
+
     async def fetch_one(self, query: str, *params: Any) -> Optional[Dict[str, Any]]:
         if "INSERT INTO pellier.tool_audit" in query:
             self.statements.append(query)
@@ -1101,6 +1165,9 @@ class _IdempotentDb(FakeDb):
         return await super().fetch_one(query, *params)
 
     async def fetch_all(self, query: str, *params: Any) -> List[Dict[str, Any]]:
+        if "= ANY(" in query and "FROM pellier.tool_audit" in query:
+            self.statements.append(query)
+            return [self._evidence(key) for key in params[0]]
         if "give_store_credit" not in query:
             return await super().fetch_all(query, *params)
         self.statements.append(query)
@@ -1187,14 +1254,11 @@ def test_the_functions_refusal_is_a_database_verdict() -> None:
     aurora, note = ge.classify_aurora(refusal)
     assert aurora == ge.AURORA_DENIED
     assert "different arguments" in note and "Nothing changed" in note
-    assert ge.classify_evidence_for(ge.POLICY_NOT_EVALUATED, aurora, refusal) == (
-        ge.EVIDENCE_ATTEMPT_RECEIPT
-    )
+    assert _evidence_for_one_attempt_row(refusal) == ge.EVIDENCE_ATTEMPT_RECEIPT
 
 
-@pytest.mark.parametrize("policy", [ge.POLICY_NOT_EVALUATED, ge.POLICY_ALLOW])
-def test_a_guard_refusal_is_an_attempt_receipt_on_either_rail(policy: str) -> None:
-    """In process (NOT_EVALUATED) and at the Gateway (ALLOW) the refusal is one axis.
+def test_a_guard_refusal_is_an_attempt_receipt_on_either_rail() -> None:
+    """In process and at the Gateway the refusal is one axis.
 
     Both rails enter the tool and leave one attempt row for the refusal, so the
     evidence axis names that row whichever rail refused.
@@ -1203,8 +1267,8 @@ def test_a_guard_refusal_is_an_attempt_receipt_on_either_rail(policy: str) -> No
                 ("approval_required", "approval_mismatch", "approval_key_mismatch")]
     for status, guard in refusals + [("not_creditable", "order_guard")]:
         refusal = {"status": status, "denied_by": guard}
-        aurora, _note = ge.classify_aurora(refusal)
-        assert ge.classify_evidence_for(policy, aurora, refusal) == ge.EVIDENCE_ATTEMPT_RECEIPT
+        assert ge.reconcile_outcome(ge.ATTEMPT_ALLOWED, _one_attempt_row(refusal)) == (
+            ge.AURORA_DENIED, ge.EVIDENCE_ATTEMPT_RECEIPT)
 
 
 @pytest.mark.asyncio
@@ -1276,9 +1340,10 @@ async def test_a_returned_gateway_call_under_enforce_is_an_allow(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _governed(monkeypatch)
-    calls = _gateway_returns(monkeypatch, ge.POLICY_ALLOW)
+    db = FakeDb()
+    calls = _gateway_returns(monkeypatch, ge.POLICY_ALLOW, lambda_db=db)
     outcome = await ge.execute_confirmed_review(
-        FakeDb(), approved_review(), operator_sub=OPERATOR_SUBJECT, access_token="jwt",
+        db, approved_review(), operator_sub=OPERATOR_SUBJECT, access_token="jwt",
         engine_state=ENFORCED,
     )
     assert outcome.policy == ge.POLICY_ALLOW
@@ -1319,58 +1384,142 @@ async def test_a_refused_execution_runs_nothing_and_names_what_is_missing(
 
 
 def test_the_evidence_axis_names_the_artifact_that_exists() -> None:
-    assert ge.classify_evidence_for(ge.POLICY_DENY, ge.AURORA_NOT_REACHED, {}) == ge.EVIDENCE_POLICY_PROOF
-    assert ge.classify_evidence_for(ge.POLICY_ALLOW, ge.AURORA_DENIED, {}) == ge.EVIDENCE_ATTEMPT_RECEIPT
-    assert ge.classify_evidence_for(ge.POLICY_ALLOW, ge.AURORA_PERMITTED, {"status": "success"}) == ge.EVIDENCE_RECEIPTED
-    assert ge.classify_evidence_for(ge.POLICY_NOT_EVALUATED, ge.AURORA_NOT_REACHED, {}) == ge.EVIDENCE_NO_EXECUTION
-    assert ge.classify_evidence_for(ge.POLICY_ALLOW, ge.AURORA_OUTCOME_UNKNOWN, {}) == ge.EVIDENCE_ATTEMPT_RECEIPT
+    empty = {"readable": True, "creditRows": 0, "auditRows": 0, "appliedAuditRows": 0}
+    paid = {"readable": True, "creditRows": 1, "auditRows": 1, "appliedAuditRows": 1}
+    assert ge.reconcile_outcome(ge.ATTEMPT_DENIED, empty)[1] == ge.EVIDENCE_POLICY_PROOF
+    assert _evidence_for_one_attempt_row({"status": "error", "sqlstate": "23514"}) == (
+        ge.EVIDENCE_ATTEMPT_RECEIPT)
+    assert ge.reconcile_outcome(ge.ATTEMPT_ALLOWED, paid)[1] == ge.EVIDENCE_RECEIPTED
+    assert ge.reconcile_outcome(ge.ATTEMPT_REFUSED, empty)[1] == ge.EVIDENCE_NO_EXECUTION
+    # A row whose envelope says nothing: the row exists, and why is unknown.
+    assert ge.reconcile_outcome(ge.ATTEMPT_ALLOWED, _one_attempt_row({})) == (
+        ge.AURORA_OUTCOME_UNKNOWN, ge.EVIDENCE_ATTEMPT_RECEIPT)
+
+
+def _one_attempt_row(envelope: Dict[str, Any]) -> Dict[str, Any]:
+    return {"readable": True, "creditRows": 0, "auditRows": 1, "appliedAuditRows": 0,
+            "lastResult": dict(envelope)}
+
+
+def _evidence_for_one_attempt_row(envelope: Dict[str, Any]) -> str:
+    """The evidence axis for a key whose one row is this answered call's attempt."""
+    return ge.reconcile_outcome(ge.ATTEMPT_ALLOWED, _one_attempt_row(envelope))[1]
+
+
+class _EvidenceDb:
+    """Answers the batched evidence statement with per-key rows and counts statements."""
+
+    def __init__(self, credits: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+                 audits: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+                 fail: bool = False) -> None:
+        self.credits = credits or {}
+        self.audits = audits or {}
+        self.fail = fail
+        self.statements: List[tuple] = []
+
+    async def fetch_all(self, query: str, *params: Any) -> List[Dict[str, Any]]:
+        self.statements.append((query, params))
+        if self.fail:
+            raise RuntimeError("down")
+        assert "give_store_credit" in query and "idempotency_key" in query
+        assert "= ANY(" in query and "FROM pellier.store_credits" in query
+        return [evidence_row(k, self.credits.get(k, []), self.audits.get(k, []))
+                for k in params[0]]
+
+
+_KEY = "operator-review:41:abc"
+_APPLIED = {"audit_id": 4051, "caller": "nadia", "status": "success", "replay": "false",
+            "result": {"status": "success", "credit_id": 12}}
 
 
 @pytest.mark.asyncio
 async def test_the_record_is_read_from_the_two_tables_that_hold_the_evidence() -> None:
-    class _Db:
-        async def fetch_all(self, query: str, *params: Any) -> List[Dict[str, Any]]:
-            if "FROM pellier.store_credits" in query:
-                return [{"credit_id": 12, "customer_id": "CUST-JESSICA", "amount_cents": 10000,
-                         "reason": "r", "issued_by": "sub", "created_at": None}]
-            if "FROM pellier.tool_audit" in query:
-                assert "give_store_credit" in query and "idempotency_key" in query
-                return [{"audit_id": 4051, "caller": "nadia", "created_at": None,
-                         "status": "success", "replay": "false"}]
-            return []
-
-    record = await ge.evidence_for_key(_Db(), "operator-review:41:abc")
+    db = _EvidenceDb({_KEY: [{"credit_id": 12, "amount_cents": 10000}]}, {_KEY: [_APPLIED]})
+    record = await ge.evidence_for_key(db, _KEY)
     assert record == {
-        "idempotencyKey": "operator-review:41:abc", "creditRows": 1, "creditIds": [12],
+        "idempotencyKey": _KEY, "creditRows": 1, "creditIds": [12],
         "amountCents": 10000, "auditRows": 1, "auditIds": [4051], "appliedAuditRows": 1,
-        "appliedAuditIds": [4051], "auditCaller": "nadia", "lastResult": {},
-        "readable": True,
+        "appliedAuditIds": [4051], "auditCaller": "nadia",
+        "lastResult": {"status": "success", "credit_id": 12}, "readable": True,
     }
+    assert len(db.statements) == 1 and db.statements[0][1][0] == [_KEY]
 
 
 @pytest.mark.asyncio
 async def test_a_failed_attempt_is_counted_apart_from_the_row_that_applied_the_credit() -> None:
-    class _Db:
-        async def fetch_all(self, query: str, *params: Any) -> List[Dict[str, Any]]:
-            if "FROM pellier.store_credits" in query:
-                return [{"credit_id": 12, "amount_cents": 10000}]
-            if "FROM pellier.tool_audit" in query:
-                return [{"audit_id": 4050, "caller": "gateway", "status": None, "replay": None},
-                        {"audit_id": 4051, "caller": "gateway", "status": "success", "replay": "false"}]
-            return []
-
-    record = await ge.evidence_for_key(_Db(), "operator-review:41:abc")
+    failed = {"audit_id": 4050, "caller": "lambda-a", "status": None, "replay": None,
+              "result": {"error": "x"}}
+    applied = {**_APPLIED, "audit_id": 4051, "caller": "gateway"}
+    db = _EvidenceDb({_KEY: [{"credit_id": 12, "amount_cents": 10000}]}, {_KEY: [failed, applied]})
+    record = await ge.evidence_for_key(db, _KEY)
     assert (record["auditRows"], record["appliedAuditRows"], record["appliedAuditIds"]) == (2, 1, [4051])
+    assert record["auditCaller"] == "gateway"
+
+
+@pytest.mark.asyncio
+async def test_a_replay_is_an_attempt_and_the_newest_row_supplies_the_last_result() -> None:
+    replay = {"audit_id": 4052, "caller": "gateway", "status": "success", "replay": "true",
+              "result": {"status": "success", "idempotent_replay": True}}
+    db = _EvidenceDb({_KEY: [{"credit_id": 12, "amount_cents": 10000}]}, {_KEY: [_APPLIED, replay]})
+    record = await ge.evidence_for_key(db, _KEY)
+    assert (record["auditRows"], record["appliedAuditRows"], record["creditRows"]) == (2, 1, 1)
+    assert record["lastResult"] == {"status": "success", "idempotent_replay": True}
+
+
+@pytest.mark.asyncio
+async def test_a_refused_attempt_has_no_applied_row_and_reports_the_first_caller() -> None:
+    refused = {"audit_id": 4060, "caller": "gateway", "status": "error", "replay": None,
+               "result": {"status": "error", "message": "no"}}
+    record = await ge.evidence_for_key(_EvidenceDb(audits={_KEY: [refused]}), _KEY)
+    assert (record["creditRows"], record["amountCents"], record["appliedAuditRows"]) == (0, None, 0)
+    assert (record["auditRows"], record["auditCaller"]) == (1, "gateway")
+    assert record["lastResult"] == {"status": "error", "message": "no"}
+
+
+@pytest.mark.asyncio
+async def test_a_credit_with_no_receipt_is_one_credit_and_no_audit_row() -> None:
+    db = _EvidenceDb({_KEY: [{"credit_id": 12, "amount_cents": 10000}]})
+    record = await ge.evidence_for_key(db, _KEY)
+    assert (record["creditRows"], record["auditRows"], record["auditCaller"]) == (1, 0, None)
+    assert record["lastResult"] == {} and record["readable"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_key_with_no_rows_is_a_readable_zero() -> None:
+    record = await ge.evidence_for_key(_EvidenceDb(), _KEY)
+    assert record["readable"] is True
+    assert (record["creditRows"], record["auditRows"], record["amountCents"]) == (0, 0, None)
 
 
 @pytest.mark.asyncio
 async def test_an_unreadable_evidence_table_never_reads_as_absence() -> None:
-    class _Db:
-        async def fetch_all(self, query: str, *params: Any) -> List[Dict[str, Any]]:
-            raise RuntimeError("down")
-
-    record = await ge.evidence_for_key(_Db(), "operator-review:41:abc")
+    record = await ge.evidence_for_key(_EvidenceDb(fail=True), _KEY)
     assert record["readable"] is False and record["creditRows"] == 0
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_batch_marks_every_key_unreadable() -> None:
+    records = await ge.evidence_for_keys(_EvidenceDb(fail=True), ["k1", "k2"])
+    assert {k: r["readable"] for k, r in records.items()} == {"k1": False, "k2": False}
+
+
+@pytest.mark.asyncio
+async def test_many_keys_cost_one_statement_and_each_gets_its_own_record() -> None:
+    db = _EvidenceDb({"k1": [{"credit_id": 1, "amount_cents": 500}]},
+                     {"k1": [{**_APPLIED, "audit_id": 9}], "k2": []})
+    records = await ge.evidence_for_keys(db, ["k1", "k2", "k1", ""])
+    assert len(db.statements) == 1
+    assert set(records) == {"k1", "k2", ""}
+    assert records["k1"]["creditIds"] == [1] and records["k1"]["appliedAuditIds"] == [9]
+    assert records["k2"]["readable"] is True and records["k2"]["creditRows"] == 0
+    assert records[""]["readable"] is False
+
+
+@pytest.mark.asyncio
+async def test_an_empty_key_is_unreadable_and_issues_no_statement() -> None:
+    db = _EvidenceDb()
+    assert (await ge.evidence_for_key(db, ""))["readable"] is False
+    assert db.statements == []
 
 
 # ---------------------------------------------------------------------------
@@ -1394,11 +1543,14 @@ async def test_each_attempt_stores_what_the_gateway_answered(monkeypatch: pytest
     await ge.execute_confirmed_review(db, approved_review(), operator_sub=OPERATOR_SUBJECT,
                                       access_token="jwt", engine_state=engine)
 
-    allowed, denied = db.last_attempts
+    # Each call is stored as sent before it goes out, then as answered.
+    sent, allowed, sent_again, denied = db.last_attempts
     key = ge.execution_idempotency_key(12, CREDIT_HASH)
+    assert [a["outcome"] for a in (sent, sent_again)] == ["started", "started"]
+    assert sent["policy"] == "PENDING"
     assert (allowed["outcome"], allowed["policy"], allowed["rail"]) == ("allowed", "ALLOW", "gateway-mcp")
     assert (denied["outcome"], denied["policy"]) == ("denied", "DENY")
-    for attempt in (allowed, denied):
+    for attempt in (sent, allowed, sent_again, denied):
         assert attempt["idempotency_key"] == key and attempt["at"]
         assert attempt["engine_mode"] == "ENFORCE"
         assert attempt["matching_forbids"] == ["credit_limit_forbid"]
@@ -1435,7 +1587,8 @@ async def test_an_in_process_attempt_is_stored_with_no_engine(monkeypatch: pytes
     db = FakeDb()
     await ge.execute_confirmed_review(db, approved_review(), operator_sub=OPERATOR_SUBJECT,
                                       engine_state=ENFORCED)
-    (attempt,) = db.last_attempts
+    sent, attempt = db.last_attempts
+    assert (sent["outcome"], sent["rail"]) == ("started", "in-process")
     assert (attempt["outcome"], attempt["rail"], attempt["policy"]) == (
         "allowed", "in-process", "NOT_EVALUATED")
     assert attempt["engine_mode"] is None and attempt["policy_digest"] is None
@@ -1483,6 +1636,7 @@ def test_a_reload_reads_policy_from_the_stored_answer_never_from_the_audit_calle
 
 
 def test_a_reloaded_denial_reads_deny_and_the_tables_say_nothing_ran() -> None:
+    """The stored DENY is the artifact, as on Execute: POLICY_PROOF on both."""
     from routes import operator as OP
 
     empty = {"readable": True, "auditRows": 0, "auditIds": [], "auditCaller": None,
@@ -1491,7 +1645,7 @@ def test_a_reloaded_denial_reads_deny_and_the_tables_say_nothing_ran() -> None:
                               engine_state=ENFORCED, detail="not allowed due to policy")
     payload = OP._review_payload(_executed_row(attempt), empty)
     assert payload["assurance"] == {"human": "CONFIRMED", "policy": "DENY",
-                                    "aurora": "NOT_REACHED", "evidence": "NO_EXECUTION"}
+                                    "aurora": "NOT_REACHED", "evidence": "POLICY_PROOF"}
     assert payload["execution"]["notes"]["policy"].startswith("The Gateway answered: denied")
     assert payload["execution"]["lastAttempt"]["label"] == "The Gateway answered: denied"
 
@@ -1633,3 +1787,97 @@ async def test_a_policy_read_without_a_mode_is_an_unreadable_control_plane(
     verdict, reason = ge.resolve_permissive_policy_state(None)
     assert verdict == ge.POLICY_EVALUATION_INCOMPLETE
     assert "could not be read" in reason
+
+
+# ---------------------------------------------------------------------------
+# One reconciliation for Execute and every reload
+# ---------------------------------------------------------------------------
+
+
+def _reloaded(db: FakeDb, record: Dict[str, Any]) -> Dict[str, str]:
+    from routes import operator as OP
+
+    return OP._review_payload(_executed_row(db.stored_attempt), record)["assurance"]
+
+
+_SUCCESS = {"status": "success", "credit_id": 3, "idempotent_replay": False}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("policy", "envelope", "tables", "axes"), [
+    # A delayed commit: the Gateway answered, and no row for the key has landed yet.
+    (ge.POLICY_ALLOW, _SUCCESS, {}, (ge.AURORA_OUTCOME_UNKNOWN, ge.EVIDENCE_PENDING)),
+    # Unreadable rows are never a zero.
+    (ge.POLICY_ALLOW, _SUCCESS, {"unreadable": True},
+     (ge.AURORA_OUTCOME_UNKNOWN, ge.EVIDENCE_PENDING)),
+    (ge.POLICY_DENY, None, {"unreadable": True}, (ge.AURORA_OUTCOME_UNKNOWN, ge.EVIDENCE_PENDING)),
+    # A true denial: the tool was never entered and the key left nothing.
+    (ge.POLICY_DENY, None, {}, (ge.AURORA_NOT_REACHED, ge.EVIDENCE_POLICY_PROOF)),
+    # A successful replay: the first call's credit and applied row, plus the replay's row.
+    (ge.POLICY_ALLOW, {**_SUCCESS, "idempotent_replay": True},
+     {"credits": 1, "audits": [_audit(7, _SUCCESS),
+                               _audit(8, {**_SUCCESS, "idempotent_replay": True})]},
+     (ge.AURORA_PERMITTED, ge.EVIDENCE_RECEIPTED)),
+    # The credit committed and its receipt did not.
+    (ge.POLICY_ALLOW, _SUCCESS, {"credits": 1}, (ge.AURORA_PERMITTED, ge.EVIDENCE_RECEIPT_MISSING)),
+    # Refused inside the tool: the attempt row says why.
+    (ge.POLICY_ALLOW, {"status": "approval_key_mismatch", "denied_by": "approval_guard"},
+     {"audits": [_audit(9, {"status": "approval_key_mismatch",
+                            "denied_by": "approval_guard"})]},
+     (ge.AURORA_DENIED, ge.EVIDENCE_ATTEMPT_RECEIPT)),
+])
+async def test_execute_and_a_reload_label_the_same_tables_the_same_way(
+    monkeypatch: pytest.MonkeyPatch, policy: str, envelope: Optional[Dict[str, Any]],
+    tables: Dict[str, Any], axes: tuple,
+) -> None:
+    _governed(monkeypatch)
+    _gateway_returns(monkeypatch, policy, envelope)
+    db = FakeDb(**tables)
+    outcome = await ge.execute_confirmed_review(
+        db, approved_review(), operator_sub=OPERATOR_SUBJECT, access_token="jwt",
+        engine_state=ENFORCED,
+    )
+    reloaded = _reloaded(db, outcome.record)
+    assert (outcome.aurora, outcome.evidence) == axes
+    assert (reloaded["policy"], reloaded["aurora"], reloaded["evidence"]) == (
+        outcome.policy, outcome.aurora, outcome.evidence)
+
+
+@pytest.mark.asyncio
+async def test_a_reload_while_execute_again_is_in_flight_reads_unknown_not_the_old_denial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lab 4's second Execute: until it answers, the earlier DENY no longer describes the key."""
+    _governed(monkeypatch)
+    denied = ge.last_attempt(ge.ATTEMPT_DENIED, idempotency_key="k", rail=ge.RAIL_GATEWAY,
+                             policy=ge.POLICY_DENY, engine_state=ENFORCED)
+    db = FakeDb(last_attempt=denied)
+    during: Dict[str, Any] = {}
+
+    async def slow_gateway(**kwargs: Any):
+        record = await ge.evidence_for_key(db, kwargs["idempotency_key"])
+        during.update(_reloaded(db, record), label=ge.attempt_label(db.stored_attempt))
+        return (ge.POLICY_ALLOW, dict(_SUCCESS), "AgentCore Policy permitted the action.")
+
+    monkeypatch.setattr(ge, "_execute_through_gateway", slow_gateway)
+    await ge.execute_confirmed_review(
+        db, approved_review(), operator_sub=OPERATOR_SUBJECT, access_token="jwt",
+        engine_state=ENFORCED,
+    )
+    assert (during["policy"], during["aurora"], during["evidence"]) == (
+        "PENDING", ge.AURORA_OUTCOME_UNKNOWN, ge.EVIDENCE_PENDING)
+    assert during["label"] == "Sent, no answer stored yet"
+    assert db.stored_attempt["outcome"] == ge.ATTEMPT_ALLOWED
+
+
+@pytest.mark.parametrize("attempt", [None, "started", "failed", "allowed", "unrecognized"])
+def test_an_empty_key_is_proof_of_nothing_only_after_an_authoritative_refusal(
+    attempt: Optional[str],
+) -> None:
+    empty = {"readable": True, "creditRows": 0, "auditRows": 0, "appliedAuditRows": 0}
+    assert ge.reconcile_outcome(attempt, empty) == (
+        ge.AURORA_OUTCOME_UNKNOWN, ge.EVIDENCE_PENDING)
+    assert ge.reconcile_outcome(ge.ATTEMPT_DENIED, empty) == (
+        ge.AURORA_NOT_REACHED, ge.EVIDENCE_POLICY_PROOF)
+    assert ge.reconcile_outcome(ge.ATTEMPT_REFUSED, empty) == (
+        ge.AURORA_NOT_REACHED, ge.EVIDENCE_NO_EXECUTION)

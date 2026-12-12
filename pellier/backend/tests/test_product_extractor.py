@@ -199,33 +199,6 @@ async def test_format_products_preserves_quantity_and_owned_status():
 
 
 @pytest.mark.asyncio
-async def test_format_products_escapes_like_metacharacters_in_image_backfill():
-    """A product name containing a literal LIKE metacharacter (e.g. the very
-    real "100% Cotton") must not widen the backfill match: the character has
-    to reach Postgres as a literal, not as a wildcard."""
-
-    class _CapturingCatalog:
-        def __init__(self) -> None:
-            self.calls: list[tuple[str, tuple]] = []
-
-        async def fetch_all(self, query, *params):
-            self.calls.append((query, params))
-            return []
-
-    catalog = _CapturingCatalog()
-    service = EnhancedChatService.__new__(EnhancedChatService)
-    service.db_service = catalog
-
-    await service._format_products(
-        [{**PRODUCT, "name": "100% Cotton Shirt_Deluxe"}]
-    )
-
-    assert len(catalog.calls) == 1
-    _, params = catalog.calls[0]
-    assert params == (r"%100\% cotton shirt\_deluxe%",)
-
-
-@pytest.mark.asyncio
 async def test_continuity_cards_rehydrate_catalog_media_without_overwriting_live_stock():
     class Catalog:
         async def fetch_all(self, query, *params):
@@ -313,3 +286,61 @@ async def test_product_cards_receive_warehouse_units_not_catalog_cache():
     # A card the read did not reach keeps what it had; no availability is invented.
     assert products[2]["quantity"] == 2
     assert "availability" not in products[0]
+
+
+@pytest.mark.asyncio
+async def test_each_variant_keeps_its_own_image_and_needs_no_name_lookup():
+    """Variants share their first 30 characters; a name match must not swap their photos."""
+    class CountingDB:
+        calls = 0
+
+        async def fetch_all(self, sql, *args):
+            CountingDB.calls += 1
+            return [
+                {"productId": "541", "name": "Ribbed Ceramic Utensil Crock, Ivory, 14 cm",
+                 "imgUrl": "house-ribbed-ceramic-utensil-crock-ivory.png"},
+                {"productId": "549", "name": "Ribbed Ceramic Utensil Crock, Mustard, 14 cm",
+                 "imgUrl": "house-ribbed-ceramic-utensil-crock-mustard.png"},
+            ]
+
+    service = EnhancedChatService.__new__(EnhancedChatService)
+    service.db_service = CountingDB()
+    cards = [
+        ("541", "Ivory", "house-ribbed-ceramic-utensil-crock-ivory.png"),
+        ("543", "Sage", "house-ribbed-ceramic-utensil-crock-sage.png"),
+        ("549", "Mustard", "house-ribbed-ceramic-utensil-crock-mustard.png"),
+    ]
+
+    products = await service._format_products([
+        {"productId": pid, "name": f"Ribbed Ceramic Utensil Crock, {colour}, 14 cm",
+         "price": 26, "imgUrl": image}
+        for pid, colour, image in cards
+    ])
+
+    assert [p["image"] for p in products] == [image for _, _, image in cards]
+    assert CountingDB.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_a_card_without_a_photo_takes_its_own_by_product_id():
+    catalog = {
+        "541": "house-ribbed-ceramic-utensil-crock-ivory.png",
+        "543": "house-ribbed-ceramic-utensil-crock-sage.png",
+        "549": "house-ribbed-ceramic-utensil-crock-mustard.png",
+    }
+
+    class CatalogDB:
+        async def fetch_all(self, sql, *args):
+            assert "ANY(%s)" in sql
+            return [{"productId": pid, "imgUrl": catalog[pid]} for pid in args[0]]
+
+    service = EnhancedChatService.__new__(EnhancedChatService)
+    service.db_service = CatalogDB()
+
+    products = await service._format_products([
+        {"productId": "543", "name": "Ribbed Ceramic Utensil Crock, Sage, 14 cm", "price": 26},
+        {"productId": "549", "name": "Ribbed Ceramic Utensil Crock, Mustard, 14 cm",
+         "price": 26, "imgUrl": catalog["549"]},
+    ])
+
+    assert [p["image"] for p in products] == [catalog["543"], catalog["549"]]

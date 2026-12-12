@@ -14,6 +14,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { StrictMode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { sendChatMessageStreaming } from '../services/chat'
 import { PersonaProvider, usePersona } from '../contexts/PersonaContext'
 import { answerPicks, useAgentChat, type AgentChatMessage } from './useAgentChat'
 
@@ -303,7 +304,7 @@ describe('useAgentChat — unmount mid-stream', () => {
       void result.current.sendMessage('show me linen')
     })
     await waitFor(() => expect(capturedOnUpdate).not.toBeNull())
-    expect(onTurn).toHaveBeenCalledWith({ type: 'start', query: 'show me linen' })
+    expect(onTurn).toHaveBeenCalledWith({ type: 'start', query: 'show me linen', turnId: expect.stringMatching(/^typed-/) })
     act(() => {
       capturedOnUpdate?.({
         type: 'step', id: 'step-1', label: 'Searching the catalog in Aurora', status: 'done', tags: [],
@@ -314,7 +315,7 @@ describe('useAgentChat — unmount mid-stream', () => {
     const stepEvent = onTurn.mock.calls.map(([event]) => event).find(event => event.type === 'step')
     expect(stepEvent.step.results.product_ids).toEqual(['31'])
     unmount()
-    expect(onTurn).toHaveBeenLastCalledWith({ type: 'end', outcome: 'stopped' })
+    expect(onTurn).toHaveBeenLastCalledWith({ type: 'end', outcome: 'stopped', turnId: expect.stringMatching(/^typed-/) })
   })
 
   it('does not update messages/isLoading from a response that resolves after unmount', async () => {
@@ -585,7 +586,9 @@ describe("useAgentChat — the answer's picks", () => {
     })
     await waitFor(() => expect(onTurn).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'end' })))
     // The streamed answer is the one shown; it names three new pieces in this order.
-    expect(onTurn).toHaveBeenLastCalledWith({ type: 'end', outcome: 'complete', picks: ['14', '97', '96'] })
+    expect(onTurn).toHaveBeenLastCalledWith({
+      type: 'end', outcome: 'complete', picks: ['14', '97', '96'], turnId: expect.stringMatching(/^typed-/),
+    })
   })
 
   it('has no picks when the answer names no piece, or is a request waiting on a person', () => {
@@ -602,5 +605,38 @@ describe("useAgentChat — the answer's picks", () => {
       ...base,
       creditRequestPending: { tool: 'ask_a_person', message: 'A person will look at it.' },
     })).toEqual([])
+  })
+})
+
+describe('useAgentChat — a reset and a send in one flush', () => {
+  beforeEach(() => {
+    capturedOnUpdate = null
+    releaseStream = null
+    vi.mocked(sendChatMessageStreaming).mockClear()
+    localStorage.clear()
+  })
+
+  it('sends only the reset thread, never the previous shopper\'s transcript', async () => {
+    const { result } = renderHook(() => useAgentChat(), { wrapper })
+    const stamp = new Date(0)
+    act(() => {
+      result.current.setMessages([
+        { role: 'assistant', content: 'Hello Marco', timestamp: stamp },
+        { role: 'user', content: 'where is my order', timestamp: stamp },
+        { role: 'assistant', content: 'It shipped Monday.', timestamp: stamp },
+      ])
+    })
+    const reset: AgentChatMessage[] = [
+      { role: 'assistant', content: 'Hello Anna', timestamp: stamp },
+    ]
+
+    act(() => {
+      result.current.clearChat(reset)
+      void result.current.sendMessage('a gift under $100')
+    })
+
+    await waitFor(() => expect(sendChatMessageStreaming).toHaveBeenCalledTimes(1))
+    const history = vi.mocked(sendChatMessageStreaming).mock.calls[0][1] as AgentChatMessage[]
+    expect(history.map(message => message.content)).toEqual(['Hello Anna'])
   })
 })

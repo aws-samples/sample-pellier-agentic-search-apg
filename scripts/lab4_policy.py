@@ -34,6 +34,10 @@ cents on Jessica's account, covering no order, opened and confirmed by this
 check (no person asks for it or approves it, and the Operator says so). Cedar
 must deny it, and its key must leave no ``tool_audit`` row and no
 ``store_credits`` row. Nothing here deploys a policy.
+
+The check passes only after Nadia has paid Jessica's approved $100.00 credit once
+(``workshop_evidence.credit_finding``, the same judgment the evidence export makes):
+until then it prints ``Lab 4A check not finished``.
 """
 
 from __future__ import annotations
@@ -43,7 +47,7 @@ import json
 import pathlib
 import sys
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 SCRIPTS = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
@@ -891,7 +895,8 @@ def _call_outcome(payload: Dict[str, Any], rows: Dict[str, int],
     # still propagating cannot tell the two apart on its own.
     evidence.append("the original rule denies 10001 cents too, so this DENY alone cannot tell your "
                     "rule from the original one still propagating; Jessica's $100.00 credit, "
-                    "which only your rule allows, is the other half")
+                    "which only your rule allows, is the other half, and the check reads it "
+                    "once Nadia has paid it")
     return _managed_finding(check.PASSED, "Cedar denied the over-limit credit before the tool "
                                           "ran; its key left no row", evidence)
 
@@ -1019,13 +1024,89 @@ NEXT_DEPLOY = ['In the guide, open Task 4A and read "Check your rule, then deplo
                '--mode participant']
 
 
-def closing(local_passed: bool, managed: check.Finding) -> str:
-    """The check's last lines: passed, failed, or right here and waiting for its deploy."""
+NOT_PAID_CLOSING = ("Lab 4A check not finished: your rule is deployed and Jessica's credit is "
+                    "not paid yet")
+NEXT_PAY = ['In the guide, finish Task 4B if you have not, then open "Pay the credit once and '
+            'check the records" and read "Execute again and replay as Nadia". Then check the '
+            'deployed rule.',
+            "uv run scripts/lab4_check.py --task 4A"]
+PAYMENT_TITLE = "Jessica's approved credit was paid once"
+PAYMENT_LABEL = "Jessica's $100.00 credit"
+PAYMENT_EXPECTED = "Jessica's approved $100.00 credit written once, under its review's key"
+
+
+def read_payment(cfg: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    """Jessica's newest credit with its review and audit counts, or ``None`` before any."""
+    import workshop_evidence as evidence
+
+    with check.connect(cfg) as conn, conn.cursor() as cur:
+        cur.execute(evidence.LAB4_SQL)
+        return cur.fetchone()
+
+
+def payment_check(
+    cfg: Optional[Dict[str, str]],
+    read: Optional[Callable[[Dict[str, str]], Optional[Dict[str, Any]]]] = None,
+) -> check.Finding:
+    """Whether Nadia paid Jessica's approved $100.00 once, judged as the evidence export does.
+
+    ``NOT YET`` until the credit exists, ``COULD NOT CHECK`` where the ledger cannot be read.
+    """
+    import workshop_evidence as evidence
+
+    if cfg is None:
+        reason = [check.missing_settings_reason()]
+    else:
+        try:
+            row = (read or read_payment)(cfg)
+            finding = evidence.credit_finding(row)
+        except Exception as exc:  # noqa: BLE001 - the reason is the finding
+            reason = [f"{type(exc).__name__}: {str(exc)[:160]}"]
+        else:
+            return _payment_verdict(finding, row)
+    unread = check.Finding("4A", PAYMENT_TITLE, check.COULD_NOT_CHECK, PAYMENT_EXPECTED,
+                           "Jessica's credit could not be read", reason,
+                           "run this on the workshop box, where the database is reachable.")
+    return check.with_rules(unread, "", [check.Rule(
+        PAYMENT_LABEL, ok=None, expected=PAYMENT_EXPECTED, observed=unread.observed,
+        next_step="The check could not read Jessica's credit.\nRun it again on the workshop box.")])
+
+
+def _payment_verdict(finding: check.Finding, row: Optional[Dict[str, Any]]) -> check.Finding:
+    """``finding`` with the compact view's one rule: a tick, the pending step, or the fault."""
+    if finding.state == check.PASSED:
+        return check.with_rules(finding, "", [check.Rule(PAYMENT_LABEL, "paid once")])
+    pending = finding.state == check.NOT_YET
+    next_step = ("" if pending and check.says_next()
+                 else "Nadia has not paid Jessica's approved credit yet.\nIn the Operator, select "
+                      "Execute again on her review, then run this check again." if pending
+                 else "Read the rows for that key; a retry must add nothing.\nRaise your hand.")
+    seen = "not paid yet" if pending or not row else (
+        f"{check.counted(int(row.get('credit_rows') or 0), 'credit row')}, "
+        f"{check.counted(int(row.get('audit_rows') or 0), 'Gateway audit row')} that applied it, "
+        f"{row.get('amount_cents')} of {row.get('approved_cents')} cents approved, "
+        f"review {row.get('approval_status') or 'unread'}")
+    return check.with_rules(finding, "", [check.Rule(
+        PAYMENT_LABEL, ok=False, expected=PAYMENT_EXPECTED, observed=seen, next_step=next_step)])
+
+
+def closing(local_passed: bool, managed: check.Finding,
+            payment: Optional[check.Finding] = None) -> str:
+    """The check's last lines: passed, failed, or right here and waiting for a step.
+
+    The waiting steps are the deploy of your rule and Nadia's payment to Jessica.
+    """
     if local_passed and managed.state == check.NOT_YET and managed.observed == NOT_DEPLOYED:
         following = check.next_lines(NEXT_DEPLOY) if check.says_next() else ""
         line = check.paint(NOT_DEPLOYED_CLOSING, check.NOT_YET)
         return f"{line}\n\n{following}" if following else line
-    return check.closing("Lab 4A check", local_passed and managed.state == check.PASSED, "4A")
+    if (local_passed and managed.state == check.PASSED and payment is not None
+            and payment.state == check.NOT_YET):
+        following = check.next_lines(NEXT_PAY) if check.says_next() else ""
+        line = check.paint(NOT_PAID_CLOSING, check.NOT_YET)
+        return f"{line}\n\n{following}" if following else line
+    states = [managed.state] + ([payment.state] if payment is not None else [])
+    return check.closing("Lab 4A check", local_passed and set(states) == {check.PASSED}, "4A")
 
 
 def print_table(rows: List[List[str]]) -> None:
@@ -1047,10 +1128,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     rule_text = POLICY_FILE.read_text(encoding="utf-8")
     local = local_check(rule_text, STARTER_FILE.read_text(encoding="utf-8"))
     local_passed = local.finding.state == check.PASSED
-    managed = managed_check(local, rule_text, check.db_config())
-    findings = [local.finding, managed]
+    cfg = check.db_config()
+    managed = managed_check(local, rule_text, cfg)
+    payment = (payment_check(cfg) if local_passed and managed.state == check.PASSED else None)
+    findings = [local.finding, managed] + ([payment] if payment is not None else [])
     verdict = check.combine("4A", HEADLINE_4A, findings, INTRO_4A)
-    if local_passed and managed.state == check.PASSED:
+    passed = local_passed and {managed.state, getattr(payment, "state", None)} == {check.PASSED}
+    if passed:
         verdict.state = check.PASSED
     tables = [check.wrapped("", "Lab 4A, part 1: your rule, evaluated with Cedar beside the "
                                 "baseline (nothing deployed)")]
@@ -1058,5 +1142,5 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         tables.append(check.table(["request", "baseline alone", "original", "with your rule",
                                    "expected", "verdict"], local.table))
     check.emit(verdict, argv, "Lab 4A check", "4A", tables, findings,
-                        closing_line=closing(local_passed, managed))
-    return 0 if local_passed and managed.state == check.PASSED else 1
+               closing_line=closing(local_passed, managed, payment))
+    return 0 if passed else 1

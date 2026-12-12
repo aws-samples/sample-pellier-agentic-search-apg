@@ -354,13 +354,17 @@ export default function ChatDrawer() {
       return
     }
     // A question from the home bar waits for a shopper switch or a new conversation to
-    // land, so it is asked in the conversation that follows.
-    if (!pendingConciergeQuery || switching || startingNew) return
+    // land, so it is asked in the conversation that follows, and for a running reply to
+    // finish, because a send while one runs is dropped.
+    if (!pendingConciergeQuery || switching || startingNew || isLoading) return
     const seeded = consumePendingQuery()
     if (seeded) {
       void sendMessage(seeded)
     }
-  }, [isOpen, activeModal, pendingConciergeQuery, switching, startingNew, consumePendingQuery, sendMessage])
+  }, [
+    isOpen, activeModal, pendingConciergeQuery, switching, startingNew, isLoading,
+    consumePendingQuery, sendMessage,
+  ])
 
   // Follow the reply until the shopper scrolls back. A new question resumes
   // following; streamed chunks never pull someone away from earlier text.

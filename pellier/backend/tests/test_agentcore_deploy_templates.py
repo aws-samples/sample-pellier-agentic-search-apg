@@ -381,6 +381,64 @@ def test_the_runtime_build_installs_the_locked_versions(tmp_path: Path) -> None:
     assert constraints.parent == tmp_path  # beside the project, not packaged in runtime-src
 
 
+def _run_reset_helper(tmp_path: Path, project: Path, *cli_args: str) -> tuple[
+        subprocess.CompletedProcess[str], list[str]]:
+    """Run the reset library's `_agentcore` in a clean bash child with a stand-in CLI.
+
+    The stand-in records its arguments and the UV_CONSTRAINT it was started with.
+    """
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    record = tmp_path / "cli-calls.txt"
+    stub = bin_dir / "agentcore"
+    stub.write_text(
+        '#!/usr/bin/env bash\n'
+        f'printf "%s|%s\\n" "$*" "${{UV_CONSTRAINT:-}}" >> "{record}"\n')
+    stub.chmod(0o755)
+    script = (
+        f'REPO="{REPO_ROOT}" PYTHON="{sys.executable}" AGENTCORE_PROJECT="{project}"\n'
+        'pass() { :; }; fail() { :; }; warn() { :; }\n'
+        f'. "{REPO_ROOT}/scripts/lib/agentcore-reset.sh"\n'
+        '_agentcore "$@"\n')
+    result = subprocess.run(
+        ["bash", "-c", script, "bash", *cli_args], capture_output=True, text=True,
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path),
+             "PYTHONDONTWRITEBYTECODE": "1"})
+    calls = record.read_text().splitlines() if record.exists() else []
+    return result, calls
+
+
+def test_the_reset_deploy_builds_the_runtime_from_the_locked_versions(tmp_path: Path) -> None:
+    """The shell deploy the resets run pins the Runtime build like the Python deploys do."""
+    project = _with_staged_lock(tmp_path / "project")
+    result, calls = _run_reset_helper(tmp_path, project, "deploy", "--yes", "--json")
+
+    assert result.returncode == 0, result.stderr
+    args, constraint = calls[0].split("|")
+    assert args == "deploy --yes --json"
+    assert constraint == str(project / renderer.RUNTIME_CONSTRAINTS_FILE)
+    assert f"strands-agents=={_locked('strands-agents')}" in Path(constraint).read_text().split()
+
+
+def test_the_reset_deploy_stops_before_the_cli_when_the_lock_is_missing(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    (project / "runtime-src").mkdir(parents=True)
+    result, calls = _run_reset_helper(tmp_path, project, "deploy", "--yes", "--json")
+
+    assert result.returncode != 0
+    assert calls == [], "the CLI must not run against an unpinned build"
+    assert "cannot pin the Runtime build" in result.stderr
+
+
+def test_a_reset_validate_needs_no_runtime_lock(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    result, calls = _run_reset_helper(tmp_path, project, "validate", "--json")
+
+    assert result.returncode == 0, result.stderr
+    assert calls == ["validate --json|"]
+
+
 def test_every_cli_deploy_is_pinned_to_the_lock(tmp_path: Path, monkeypatch) -> None:
     provisioner = _load_provisioner()
     seen: list[dict[str, str]] = []
@@ -491,6 +549,38 @@ def test_the_gate_runs_the_guides_two_lab_1_checks(monkeypatch) -> None:
     assert [command[1:] for command in ran] == [
         [str(REPO_ROOT / "scripts" / "lab1_check.py"), "--task", "1A"],
         [str(REPO_ROOT / "scripts" / "lab1_check.py"), "--task", "1B"]]
+
+
+@pytest.mark.parametrize(("code_1a", "code_1b", "failing", "handed_on"), [
+    (0, 0, [], "passed"),
+    (0, 1, ["1B"], "passed"),
+    (1, 0, ["1A"], "failed"),
+    (1, 1, ["1A", "1B"], "failed"),
+])
+def test_the_gate_evaluates_task_1a_once_and_hands_its_result_to_1b(
+    monkeypatch, code_1a: int, code_1b: int, failing: list[str], handed_on: str,
+) -> None:
+    """The gate keeps both checks and each verdict. Task 1B's check reads the 1A result the
+    gate already has, so the live 1A probe runs once, not again behind 1B's summary."""
+    provisioner = _load_provisioner()
+    calls: list[tuple[str, dict[str, str]]] = []
+
+    def run(command, **kwargs):
+        calls.append((command[-1], kwargs["env"]))
+        return subprocess.CompletedProcess(command, code_1a if command[-1] == "1A" else code_1b)
+
+    monkeypatch.setattr(provisioner.subprocess, "run", run)
+    assert provisioner._lab1_checks_failing(REPO_ROOT, {"HOME": "x"}) == failing
+    assert [task for task, _ in calls] == ["1A", "1B"]
+    assert provisioner.LAB_1A_RESULT_ENV not in calls[0][1]
+    assert calls[1][1][provisioner.LAB_1A_RESULT_ENV] == handed_on
+
+
+@pytest.mark.parametrize("failing", [["1A"], ["1B"], ["1A", "1B"]])
+def test_either_failing_lab_1_check_ships_the_supplied_search(monkeypatch, failing) -> None:
+    shipped, modules = _ship(monkeypatch, failing=failing)
+    assert modules == SUPPLIED_SEARCH
+    assert shipped["runs"] == "supplied" and shipped["failing_checks"] == failing
 
 
 def test_renderer_emits_valid_cdk_managed_project_shape(tmp_path: Path) -> None:
@@ -2678,6 +2768,216 @@ def test_reset_to_starters_still_refuses_a_policy_added_by_hand(
     with pytest.raises(RuntimeError, match="would remove active policies: a_policy_added_by_hand"):
         _run_starter_reset(provisioner, monkeypatch, tmp_path,
                            active={"get_tickets_owner_only", "a_policy_added_by_hand"})
+
+
+@pytest.mark.parametrize("failing_step", ["validate", "deploy"])
+def test_reset_to_starters_can_be_retried_after_the_retiring_step_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failing_step: str,
+) -> None:
+    """A failed validate or deploy keeps the last declaration, so the retry retires the permit."""
+    provisioner = _load_provisioner()
+    identity = provisioner.deployment_identity()
+    root = tmp_path / "project"
+    (root / "agentcore").mkdir(parents=True)
+    deployed, starter = _starter_reset_project(identity)
+    config = root / "agentcore/agentcore.json"
+    config.write_text(json.dumps(deployed))
+    active = {p["name"] for p in deployed["policyEngines"][0]["policies"]}
+    deploys: list[dict[str, Any]] = []
+    failures = [failing_step]
+
+    def cli(_root, *args, **_kwargs):
+        if failures and args[0] == failures[0]:
+            failures.pop()
+            raise RuntimeError(f"{args[0]} failed")
+        if args[0] == "deploy":
+            deploys.append(json.loads(config.read_text()))
+
+    monkeypatch.setattr(provisioner, "project_root", lambda *_a, **_k: root)
+    monkeypatch.setattr(provisioner, "render_project", lambda **_k: config.write_text(
+        json.dumps(starter)))
+    monkeypatch.setattr(provisioner, "_active_policy_names", lambda **_k: set(active))
+    monkeypatch.setattr(provisioner, "_agentcore", cli)
+    monkeypatch.setattr(
+        provisioner, "_read_deployed_state", lambda _r: _participant_state(identity))
+
+    def reset() -> None:
+        provisioner._redeploy_participant_edits(
+            repo=tmp_path, account_id="123456789012", region="us-east-1",
+            cognito_pool="pool", cognito_client="client", lambda_arns=_lambda_arns(),
+            model_id="model", opus_model_id="opus", sonnet_model_id="sonnet",
+            workshop_id="dat416", env={}, identity=identity, reset_to_starters=True,
+        )
+
+    with pytest.raises(RuntimeError, match=f"{failing_step} failed"):
+        reset()
+    assert json.loads(config.read_text()) == deployed, "the last declaration must survive"
+
+    reset()
+
+    retiring, final = deploys
+    assert retiring["agentCoreGateways"] == deployed["agentCoreGateways"]
+    assert "get_tickets_owner_only" not in [
+        p["name"] for p in retiring["policyEngines"][0]["policies"]]
+    assert final == starter
+    assert json.loads(config.read_text()) == starter
+
+
+def test_a_kill_while_keeping_the_deployed_record_leaves_the_previous_one_whole(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    """The kept record may be the only copy that still declares a policy to retire. A kill
+    while it is rewritten must not truncate it, or every later run fails to read it."""
+    provisioner = _load_provisioner()
+    kept = tmp_path / provisioner.LAST_DEPLOYED
+    kept.write_text(json.dumps({"policyEngines": [{"name": "engine", "policies": []}]}))
+    before = kept.read_text()
+
+    class Killed(Exception):
+        """Stands in for a kill between writing the new record and putting it in place."""
+
+    def killed(*_args: Any) -> None:
+        raise Killed
+
+    monkeypatch.setattr(provisioner.os, "replace", killed)
+    with pytest.raises(Killed):
+        provisioner._keep_last_deployed(tmp_path, {"policyEngines": [{"name": "other"}]})
+    assert kept.read_text() == before
+
+
+def test_a_full_provision_that_fails_leaves_no_older_deployed_record(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    """A killed reset can leave its record of the last deployed project. A full provision
+    redeploys the whole project, so that record stops describing it the moment the provision
+    starts; were it kept through a failed provision, a later reset would redeploy the older
+    project's Gateway and Runtime while retiring a policy."""
+    provisioner = _load_provisioner()
+    root = tmp_path / "project"
+    (root / "agentcore").mkdir(parents=True)
+    kept = root / provisioner.LAST_DEPLOYED
+    kept.write_text(json.dumps({"policyEngines": [{"name": "engine", "policies": []}]}))
+
+    monkeypatch.setattr(provisioner, "_scaffold_cli_project", lambda **_: root)
+    monkeypatch.setattr(provisioner, "render_project", lambda **_k: (
+        root / "agentcore/agentcore.json").write_text(json.dumps({"policyEngines": []})))
+
+    def agentcore(_root, *args, **_kwargs):
+        if args[0] == "deploy":
+            raise RuntimeError("deploy failed")
+
+    monkeypatch.setattr(provisioner, "_agentcore", agentcore)
+    with pytest.raises(RuntimeError, match="deploy failed"):
+        provisioner._deploy_cli_project(
+            repo=tmp_path, account_id="123456789012", region="us-east-1",
+            cognito_pool="pool", cognito_client="client", lambda_arns=_lambda_arns(),
+            model_id="model", workshop_id="workshop", env={},
+        )
+    assert not kept.exists()
+
+
+@pytest.mark.parametrize("killed_during", ["validate", "deploy"])
+def test_reset_to_starters_can_be_retried_after_the_process_is_killed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, killed_during: str,
+) -> None:
+    """A kill (Ctrl-C through the progress wrapper, a closed terminal) runs no Python cleanup,
+    so the disk keeps whatever the run last wrote. The retry still finds the permit declared,
+    retires it, and leaves no record of the interrupted run behind."""
+    provisioner = _load_provisioner()
+    identity = provisioner.deployment_identity()
+    root = tmp_path / "project"
+    (root / "agentcore").mkdir(parents=True)
+    deployed, starter = _starter_reset_project(identity)
+    config = root / "agentcore/agentcore.json"
+    config.write_text(json.dumps(deployed))
+    active = {p["name"] for p in deployed["policyEngines"][0]["policies"]}
+    deploys: list[dict[str, Any]] = []
+    left_on_disk: list[str] = []
+
+    class Killed(Exception):
+        """Stands in for SIGKILL: the test puts back the disk the kill would have left."""
+
+    def cli(_root, *args, **_kwargs):
+        if not left_on_disk and args[0] == killed_during:
+            left_on_disk.append(config.read_text())
+            raise Killed
+        if args[0] == "deploy":
+            deploys.append(json.loads(config.read_text()))
+
+    monkeypatch.setattr(provisioner, "project_root", lambda *_a, **_k: root)
+    monkeypatch.setattr(provisioner, "render_project", lambda **_k: config.write_text(
+        json.dumps(starter)))
+    monkeypatch.setattr(provisioner, "_active_policy_names", lambda **_k: set(active))
+    monkeypatch.setattr(provisioner, "_agentcore", cli)
+    monkeypatch.setattr(
+        provisioner, "_read_deployed_state", lambda _r: _participant_state(identity))
+
+    def reset() -> None:
+        provisioner._redeploy_participant_edits(
+            repo=tmp_path, account_id="123456789012", region="us-east-1",
+            cognito_pool="pool", cognito_client="client", lambda_arns=_lambda_arns(),
+            model_id="model", opus_model_id="opus", sonnet_model_id="sonnet",
+            workshop_id="dat416", env={}, identity=identity, reset_to_starters=True,
+        )
+
+    with pytest.raises(Killed):
+        reset()
+    config.write_text(left_on_disk[0])
+    assert "get_tickets_owner_only" not in left_on_disk[0], "the kill left the permit undeclared"
+
+    reset()
+
+    retiring, final = deploys
+    assert retiring["agentCoreGateways"] == deployed["agentCoreGateways"]
+    assert "get_tickets_owner_only" not in [
+        p["name"] for p in retiring["policyEngines"][0]["policies"]]
+    assert final == starter
+    assert sorted(path.name for path in root.iterdir()) == ["agentcore"]
+
+
+def test_a_reset_after_a_deploy_that_landed_despite_a_kill_trusts_the_landed_project(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    """Ctrl-C during Lab 3's deploy stops the CLI, not CloudFormation: the deploy can land and
+    leave the record of the declaration before it. That record lacks the policy Lab 3
+    published, so a reset that trusted it would refuse that policy as never declared, on every
+    retry. The project file declares every active policy, so the reset uses it."""
+    provisioner = _load_provisioner()
+    identity = provisioner.deployment_identity()
+    root = tmp_path / "project"
+    (root / "agentcore").mkdir(parents=True)
+    deployed, starter = _starter_reset_project(identity)
+    config = root / "agentcore/agentcore.json"
+    config.write_text(json.dumps(deployed))
+    (root / provisioner.LAST_DEPLOYED).write_text(json.dumps(starter))
+    active = {p["name"] for p in deployed["policyEngines"][0]["policies"]}
+    deploys: list[dict[str, Any]] = []
+
+    def cli(_root, *args, **_kwargs):
+        if args[0] == "deploy":
+            deploys.append(json.loads(config.read_text()))
+
+    monkeypatch.setattr(provisioner, "project_root", lambda *_a, **_k: root)
+    monkeypatch.setattr(provisioner, "render_project", lambda **_k: config.write_text(
+        json.dumps(starter)))
+    monkeypatch.setattr(provisioner, "_active_policy_names", lambda **_k: set(active))
+    monkeypatch.setattr(provisioner, "_agentcore", cli)
+    monkeypatch.setattr(
+        provisioner, "_read_deployed_state", lambda _r: _participant_state(identity))
+
+    provisioner._redeploy_participant_edits(
+        repo=tmp_path, account_id="123456789012", region="us-east-1",
+        cognito_pool="pool", cognito_client="client", lambda_arns=_lambda_arns(),
+        model_id="model", opus_model_id="opus", sonnet_model_id="sonnet",
+        workshop_id="dat416", env={}, identity=identity, reset_to_starters=True,
+    )
+
+    retiring, final = deploys
+    assert retiring["agentCoreGateways"] == deployed["agentCoreGateways"]
+    assert "get_tickets_owner_only" not in [
+        p["name"] for p in retiring["policyEngines"][0]["policies"]]
+    assert final == starter
+    assert not (root / provisioner.LAST_DEPLOYED).exists()
 
 
 def test_participant_update_refuses_an_unprovisioned_environment(

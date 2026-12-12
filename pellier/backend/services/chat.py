@@ -2,18 +2,26 @@
 Chat Service with Product Card Support
 
 Uses Strands SDK for multi-agent orchestration over the psycopg-backed
-database service. Context Manager tracks tokens and manages conversation state.
+database service. Each turn's prompt carries the request's own conversation history.
 """
 
+import contextlib
 import json
 import logging
 import os
-from typing import List, Dict, Any, Optional, Tuple
+import threading
+from typing import Callable, List, Dict, Any, Optional, Tuple
 import re
 
 from models.search import ANSWER_CARDS_MAX
 from pellier_copy import CREDIT_REQUEST_PENDING, MODEL_FALLBACK_NOTE
-from services import active_requirements, evidence_spans, store_tools, tool_evidence
+from services import (
+    active_requirements,
+    embeddings,
+    evidence_spans,
+    store_tools,
+    tool_evidence,
+)
 from services.chat_error_taxonomy import classify_chat_error
 from services.data_source import database_source_label
 from services.intent_router import classify_intent, routing_reason
@@ -84,65 +92,70 @@ def _safe_int(val, default=0):
 # small-talk.
 # ---------------------------------------------------------------------------
 
-# Order matters: we check startswith for greeting/thanks to tolerate
-# trailing punctuation ("hi!", "hi there"), and a normalized-word set
-# for meta queries.
-_GREETING_PREFIXES = (
-    "hi", "hello", "hey", "howdy", "yo",
-    "good morning", "good afternoon", "good evening",
+# A message is social only when every clause in it is: a greeting, a thanks, a
+# farewell or a capability question, with the few words that may ride along
+# ("hi there", "thanks so much for your help", "who are you, pellier"). A clause
+# that only names Pellier rides along too. One substantive clause makes the whole
+# message a request for the Router.
+_ADDRESS = r"(?:there|everyone|all|again|pellier)"
+_SOCIAL_CLAUSES = (
+    ("greeting", re.compile(
+        rf"(?:hi|hello|hey|howdy|yo|good (?:morning|afternoon|evening))(?: {_ADDRESS})*")),
+    ("thanks", re.compile(
+        r"(?:thanks|thank you|thx|ty|cheers|appreciate (?:it|that|the help|your help))"
+        r"(?: (?:so much|very much|a lot|for (?:the|your|all the|all your) help"
+        rf"|for helping(?: me)?|for that|for everything|{_ADDRESS}))*")),
+    ("farewell", re.compile(r"(?:bye|goodbye|bye for now|see you|see ya)(?: (?:pellier|now))?")),
+    ("meta", re.compile(
+        r"(?:what can you do|what do you do|who are you|what are you|how do you work"
+        r"|what are your capabilities|how can you help|what can i ask|help"
+        r"|can you help(?: me(?: out)?)?)(?: (?:you|about|me|pellier))*")),
+    # Praise answers nothing on its own ("perfect" may say yes to the agent's
+    # question), so it counts only beside a thanks.
+    ("praise", re.compile(
+        r"(?:(?:that's|that is|this is) )?(?:great|perfect|lovely|helpful|awesome|wonderful)"
+        r"|that helps")),
+    # Naming Pellier ("thanks, Pellier") answers nothing on its own either.
+    ("address", re.compile(_ADDRESS)),
 )
-_THANKS_PREFIXES = ("thanks", "thank you", "thx", "ty", "appreciate")
-_META_PHRASES = (
-    "what can you do", "what do you do", "who are you", "what are you",
-    "how do you work", "what are your capabilities",
-    "how can you help", "what can i ask",
-)
-# "help" on its own is meta — but "help me X" is a real request. Match
-# it as a whole-query word, not as a substring (which mis-classified
-# Anna's "help me pair a candle with something else" turn).
-_META_EXACT_WORDS = ("help",)
+# Kinds that ride along with a social clause but never make a message social alone.
+_RIDING_ALONG = frozenset({"praise", "address"})
+_CLAUSE_BREAK = re.compile(r"\s*(?:[,;!.?]+|\s[-\u2013\u2014]\s|\band\b)\s*")
+
+
+def _social_clause(clause: str) -> Optional[str]:
+    """Which social clause this is, or None when it says something to act on."""
+    for kind, pattern in _SOCIAL_CLAUSES:
+        if pattern.fullmatch(clause):
+            return kind
+    return None
 
 
 def classify_triage(query: str) -> Optional[str]:
-    """Return a triage bucket for trivial queries, or None to fall through.
+    """Return a triage bucket for a purely social message, or None to fall through.
 
-    Buckets:
-      ``greeting`` — "hi", "hello", etc.
-      ``meta``     — capability/meta questions.
-      ``thanks``   — user is closing the conversation politely.
+    Buckets, named by the first clause that is not praise or a bare "Pellier":
+      ``greeting``: "hi", "hello there", "hello, can you help me out".
+      ``meta``: a capability question, "what can I ask you?".
+      ``thanks``: a thanks or farewell, "thanks for the help", "thanks, bye".
 
-    Kept deterministic (no LLM) so the demo path never rolls empty on
-    the greeting that opens a stage demo.
+    Every clause must be social: "Hi, is the Hadley Linen Shirt in stock?" is
+    a stock question, and the Router sends it to its agent. Kept deterministic
+    (no LLM) so the demo path never rolls empty on the greeting that opens a
+    stage demo.
     """
-    if not query:
+    q = (query or "").strip().lower().replace("’", "'")
+    if not q or len(q) > 60:
         return None
-    q = query.strip().lower()
-    # Strip trailing punctuation so "hi!" and "hi." both match.
-    q = re.sub(r'[!?.,;:]+$', '', q).strip()
-    if not q:
+    kinds = [_social_clause(clause) for clause in _CLAUSE_BREAK.split(q) if clause]
+    if not kinds or None in kinds:
         return None
-
-    # Length cap: treat queries over 60 chars as real questions even if
-    # they START with "hi" (e.g. "hi, can you find me a linen shirt...").
-    if len(q) > 60:
+    if "praise" in kinds and "thanks" not in kinds:
         return None
-
-    for prefix in _GREETING_PREFIXES:
-        if q == prefix or q.startswith(prefix + " ") or q.startswith(prefix + ","):
-            return "greeting"
-    for prefix in _THANKS_PREFIXES:
-        if q == prefix or q.startswith(prefix + " ") or q.startswith(prefix + ","):
-            return "thanks"
-    for phrase in _META_PHRASES:
-        if q == phrase or phrase in q:
-            return "meta"
-    # Exact-word meta triggers — only fire when the query IS the word
-    # (after stripping punctuation), never as a substring. Prevents
-    # "help me pair X with Y" from being classified as a meta question.
-    for word in _META_EXACT_WORDS:
-        if q == word:
-            return "meta"
-    return None
+    first = next((kind for kind in kinds if kind not in _RIDING_ALONG), None)
+    if first is None:
+        return None
+    return "thanks" if first == "farewell" else first
 
 
 # Canned responses per triage bucket, in the store's voice (VOICE.md).
@@ -369,15 +382,6 @@ def _new_unique_products(existing: list, candidates: list) -> list:
     return unique
 
 
-_PRICE_LIMIT_PATTERNS = (
-    r"under\s+\$?\s*(\d+(?:\.\d+)?)",
-    r"below\s+\$?\s*(\d+(?:\.\d+)?)",
-    r"less\s+than\s+\$?\s*(\d+(?:\.\d+)?)",
-    r"up\s+to\s+\$?\s*(\d+(?:\.\d+)?)",
-    r"max(?:imum)?\s+\$?\s*(\d+(?:\.\d+)?)",
-    r"\$\s*(\d+(?:\.\d+)?)\s+(?:or\s+)?(?:less|max|budget|limit)",
-)
-
 _CONTINUITY_SELECTION_MARKERS = (
     "which one should",
     "which pairing",
@@ -390,31 +394,6 @@ _CONTINUITY_SELECTION_MARKERS = (
     "prove it stayed",
     "without asking me to repeat",
 )
-
-
-def _price_limit_in_text(message: str) -> float | None:
-    for pattern in _PRICE_LIMIT_PATTERNS:
-        match = re.search(pattern, message or "", re.IGNORECASE)
-        if match:
-            return float(match.group(1))
-    return None
-
-
-def _effective_price_limit(
-    message: str,
-    conversation_history: Optional[List[Dict[str, Any]]],
-) -> float | None:
-    """Carry the most recent explicit ceiling into a bounded follow-up."""
-    current = _price_limit_in_text(message)
-    if current is not None:
-        return current
-    for prior in reversed(conversation_history or []):
-        if str(prior.get("role") or "") != "user":
-            continue
-        inherited = _price_limit_in_text(str(prior.get("content") or ""))
-        if inherited is not None:
-            return inherited
-    return None
 
 
 def _product_identity(product: Dict[str, Any]) -> tuple[str, str] | None:
@@ -607,19 +586,6 @@ def _allows_human_handoff(message: str) -> bool:
     return any(marker in normalized for marker in markers)
 
 
-def _repair_json(raw: str) -> str:
-    """Best-effort repair of common LLM JSON quirks."""
-    # Remove trailing commas before ] or }
-    raw = re.sub(r',\s*([}\]])', r'\1', raw)
-    # Add missing commas between }{ or }"
-    raw = re.sub(r'(\})\s*(\{)', r'\1,\2', raw)
-    raw = re.sub(r'(\})\s*"', r'\1,"', raw)
-    # Fix single quotes to double quotes (only around keys/values)
-    raw = re.sub(r"(?<=[\[{,:])\s*'([^']*?)'\s*(?=[,\]}:])", r'"\1"', raw)
-    # Remove control chars that break JSON
-    raw = re.sub(r'[\x00-\x1f]+', ' ', raw)
-    return raw
-
 import boto3
 
 # Configure logging levels
@@ -671,6 +637,10 @@ def _tool_result_status(raw: Any) -> str:
         if isinstance(status, str) and status.lower() == "error":
             return "error"
     return "success"
+
+
+class TurnAbandoned(Exception):
+    """Raised inside the agent's thread to stop a turn no one is reading any more."""
 
 
 def make_tool_audit_hooks(
@@ -949,61 +919,23 @@ class EnhancedChatService:
         """
         Parse agent response to extract:
         - Text response
-        - Product data (from JSON blocks or database query results)
         - Contextual suggestions based on query type
+
+        Product cards come from tool results only (``has_tool_products``).
+        A product the model writes into its reply is stripped from the prose
+        and never becomes a card: nothing in the reply is authoritative.
         """
         result = {
             "text": "",
-            "products": [],
             "suggestions": []
         }
 
-        # Aggressive JSON extraction - try multiple patterns
         json_patterns = [
             r'```json\s*(\[[\s\S]*?\])\s*```',
             r'```\s*(\[[\s\S]*?\])\s*```',
             r'(\[\s*\{[^\[]*"productId"[^\]]*\])',
             r'(\[\s*\{[^\[]*"product_description"[^\]]*\])'
         ]
-
-        products_data = None
-        for pattern in json_patterns:
-            json_matches = re.findall(pattern, response_text, re.DOTALL)
-            if json_matches:
-                raw = json_matches[0]
-                logger.info(f"🔍 Found JSON match with pattern {pattern[:50]}...")
-                for attempt, text in enumerate([raw, _repair_json(raw)]):
-                    try:
-                        products_data = json.loads(text)
-                        result["products"] = await self._format_products(products_data)
-                        # Enforce price limit from user query
-                        plimit = self._extract_price_limit(query)
-                        if plimit:
-                            result["products"] = [p for p in result["products"] if p.get("price", 0) <= plimit]
-                        if attempt == 1:
-                            logger.info("🔧 JSON repaired successfully")
-                        logger.info(f"📦 Extracted {len(result['products'])} products from JSON")
-                        break
-                    except json.JSONDecodeError as e:
-                        if attempt == 1:
-                            logger.warning(f"⚠️ Failed to parse JSON even after repair: {e}")
-                if products_data:
-                    break
-
-        # Extract intro text before "Products:" section
-        intro_match = re.search(r'^(.*?)(?=Products:|```json|$)', response_text, re.DOTALL | re.IGNORECASE)
-        if intro_match and not result["text"]:
-            intro_text = intro_match.group(1).strip()
-            if intro_text and len(intro_text) > 10:
-                result["text"] = intro_text
-
-        if result["products"]:
-            if not result["text"]:
-                result["text"] = "Here are some great options for you!"
-            logger.info(f"🛍️ Products extracted: {len(result['products'])} products")
-
-        if not products_data:
-            logger.debug("No JSON product data in response (pricing/inventory queries may not return products)")
 
         # Extract suggestions
         suggestions_section = re.search(r'Suggestions?:\s*\n(.*?)(?:\n\n|$)', response_text, re.DOTALL | re.IGNORECASE)
@@ -1015,8 +947,7 @@ class EnhancedChatService:
         if not result["suggestions"]:
             result["suggestions"] = self._generate_contextual_suggestions(query, conversation_history)
 
-        # Determine if we have products (either from JSON extraction or tool hooks)
-        have_products = bool(result["products"]) or has_tool_products
+        have_products = has_tool_products
 
         # Clean text — strip everything the frontend renders separately
         clean_text = response_text
@@ -1137,37 +1068,11 @@ class EnhancedChatService:
             if formatted[-1]["inStock"] is None and formatted[-1]["quantity"] is not None:
                 formatted[-1]["inStock"] = formatted[-1]["quantity"] > 0
 
-        # Backfill images from database — LLM sometimes drops image URLs.
-        if formatted and self.db_service:
-            try:
-                from services.store_tools import prepare_like_pattern
-
-                names = [p.get("name", "")[:60] for p in formatted if p.get("name")]
-                if names:
-                    placeholders = " OR ".join(["name ILIKE %s"] * len(names))
-                    # A real product name can itself contain a LIKE
-                    # metacharacter (e.g. "100% Cotton"); escape it so the
-                    # pattern matches that name literally instead of the "%"
-                    # acting as a wildcard and widening the match.
-                    params = [prepare_like_pattern(n[:30]) for n in names]
-                    rows = await self.db_service.fetch_all(
-                        f'SELECT "productId", name, "imgUrl" FROM pellier.product_catalog '
-                        f'WHERE ({placeholders}) AND {store_tools.VISIBLE_CATALOG_SQL}',
-                        *params,
-                    )
-                    img_lookup: Dict[str, str] = {}
-                    for r in rows:
-                        row_name = (r.get("name") or "")[:30].lower()
-                        url = r.get("imgUrl") or ""
-                        if row_name and url:
-                            img_lookup[row_name] = url
-
-                    for p in formatted:
-                        name_key = (p.get("name") or "")[:30].lower()
-                        if name_key in img_lookup:
-                            p["image"] = img_lookup[name_key]
-            except Exception as e:
-                logger.error(f"🖼️ BACKFILL FAILED: {e}", exc_info=True)
+        # A card without a photo takes its own, by product id. A name match
+        # would hand one colour's photo to another: variants share a prefix.
+        await self._hydrate_catalog_card_metadata(
+            [product for product in formatted if not product.get("image")]
+        )
 
         return formatted
 
@@ -1296,17 +1201,18 @@ class EnhancedChatService:
         return suggestions[:3]
     
     @staticmethod
-    def _estimate_cost(text: str) -> tuple:
-        """Estimate token count and cost. Returns (token_count, cost_usd, breakdown)."""
-        from services.embeddings import get_cache_stats
+    def _estimate_cost(text: str, embedding_cost: float = 0.0) -> tuple:
+        """Estimate token count and cost. Returns (token_count, cost_usd, breakdown).
+
+        ``embedding_cost`` is this turn's own (``embeddings.turn_spend_usd``),
+        never the process total, which counts every search since start-up.
+        """
         token_count = int(len(text.split()) * 1.3)
         rate_per_1k = _safe_float(
             os.getenv("PELLIER_LLM_COST_PER_1K_TOKENS_USD", "0.003"),
             0.003,
         )
         llm_cost = round(token_count * (rate_per_1k / 1000), 6)
-        embedding_cost = get_cache_stats().get("total_embedding_cost_usd", 0.0)
-        total_cost = round(llm_cost + embedding_cost, 6)
         breakdown = {
             "llm_cost": llm_cost,
             "embedding_cost": embedding_cost,
@@ -1314,25 +1220,23 @@ class EnhancedChatService:
             "pricing_source": "PELLIER_LLM_COST_PER_1K_TOKENS_USD",
             "rate_per_1k_tokens_usd": rate_per_1k,
         }
-        return token_count, total_cost, breakdown
+        return token_count, round(llm_cost + embedding_cost, 6), breakdown
 
     @staticmethod
-    def _cost_from_agent_execution(agent_execution: Dict[str, Any], text: str) -> tuple:
+    def _cost_from_agent_execution(
+        agent_execution: Dict[str, Any], text: str, embedding_cost: float = 0.0
+    ) -> tuple:
         """Prefer real OTEL usage tokens, falling back to the legacy estimate."""
         usage = (agent_execution or {}).get("usage") or {}
         token_count = _safe_int(usage.get("total_tokens"), 0)
         if token_count <= 0:
-            return ChatService._estimate_cost(text)
-
-        from services.embeddings import get_cache_stats
+            return ChatService._estimate_cost(text, embedding_cost)
 
         rate_per_1k = _safe_float(
             os.getenv("PELLIER_LLM_COST_PER_1K_TOKENS_USD", "0.003"),
             0.003,
         )
         llm_cost = round(token_count * (rate_per_1k / 1000), 6)
-        embedding_cost = get_cache_stats().get("total_embedding_cost_usd", 0.0)
-        total_cost = round(llm_cost + embedding_cost, 6)
         breakdown = {
             "llm_cost": llm_cost,
             "embedding_cost": embedding_cost,
@@ -1343,7 +1247,7 @@ class EnhancedChatService:
             "completion_tokens": _safe_int(usage.get("completion_tokens"), 0),
             "usage_span_count": _safe_int(usage.get("span_count"), 0),
         }
-        return token_count, total_cost, breakdown
+        return token_count, round(llm_cost + embedding_cost, 6), breakdown
 
     def _error_response(self, error: str) -> Dict[str, Any]:
         """Error response with clear diagnostic information"""
@@ -1365,11 +1269,6 @@ class EnhancedChatService:
             "error": str(error),
             "diagnostics": diagnostics
         }
-
-    @staticmethod
-    def _extract_price_limit(message: str) -> float | None:
-        """Extract a price ceiling from user message (e.g. 'under $50' → 50.0)."""
-        return _price_limit_in_text(message)
 
     async def chat_stream(
         self,
@@ -1419,7 +1318,50 @@ class EnhancedChatService:
 
         Routing is the dispatcher: a deterministic classifier picks one
         specialist, which runs directly. One model call per turn.
+
+        The turn sets values on the request's context (the query log, the
+        persona preamble, the evidence channel, the embedding spend and the
+        requirements scope). Each is released here, however the stream ends:
+        at its last event, or closed by the caller at any earlier one.
         """
+        releases: List[Callable[[], None]] = []
+        try:
+            async with contextlib.aclosing(self._stream_turn(
+                message,
+                conversation_history,
+                session_id,
+                workshop_mode,
+                guardrails_enabled,
+                user=user,
+                turn_id=turn_id,
+                turn_identity=turn_identity,
+                persist_memory=persist_memory,
+                skill_mode=skill_mode,
+                releases=releases,
+            )) as events:
+                async for event in events:
+                    yield event
+        finally:
+            for release in reversed(releases):
+                release()
+
+    async def _stream_turn(
+        self,
+        message: str,
+        conversation_history: Optional[List[Dict[str, str]]],
+        session_id: Optional[str],
+        workshop_mode: Optional[str],
+        guardrails_enabled: bool,
+        *,
+        user: Optional[Dict[str, Any]],
+        turn_id: Optional[str],
+        turn_identity: Optional[Any],
+        persist_memory: bool,
+        skill_mode: str,
+        releases: List[Callable[[], None]],
+    ):
+        """:meth:`chat_stream`'s turn. Each value it sets on the context registers its
+        idempotent release in ``releases``, which :meth:`chat_stream` runs at the end."""
         import asyncio
         import time
 
@@ -1493,6 +1435,18 @@ class EnhancedChatService:
         db_queries_for_turn: list = []
         db_token = db_query_log_var.set(db_queries_for_turn)
 
+        def _reset_db_log() -> None:
+            """Release this turn's query log once, on whichever path ends the turn."""
+            nonlocal db_token
+            if db_token is not None:
+                try:
+                    db_query_log_var.reset(db_token)
+                except ValueError as exc:
+                    logger.warning("Query log ContextVar reset failed: %s", exc)
+                db_token = None
+
+        releases.append(_reset_db_log)
+
         # Workshop mode: chat disabled for legacy/search
         if workshop_mode in ("legacy", "search"):
             yield {"type": "content", "content": "Chat is not available in this workshop mode. Switch to the agentic or production mode to unlock the governed assistant."}
@@ -1522,14 +1476,6 @@ class EnhancedChatService:
             )
             yield status_event(STATUS_WRITING)
             yield {"type": "content", "content": reply}
-            context_manager_for_triage = None
-            try:
-                from services.context_manager import get_context_manager
-                context_manager_for_triage = get_context_manager()
-                context_manager_for_triage.add_message("user", message)
-                context_manager_for_triage.add_message("assistant", reply)
-            except Exception:
-                pass
             yield {
                 "type": "complete",
                 "response": {
@@ -1583,10 +1529,6 @@ class EnhancedChatService:
             return
 
         # --- Setup ---
-        from services.context_manager import get_context_manager
-        context_manager = get_context_manager()
-        context_manager.add_message("user", message)
-
         # The specialist is built below, once persona and skill ContextVars are
         # live, so its factory picks them up. ``orchestrator`` names it for the
         # streaming and hook pipeline.
@@ -1810,9 +1752,15 @@ class EnhancedChatService:
         # --- Queue-based streaming bridge ---
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue = asyncio.Queue()
+        # Set when no one is reading any more (the shopper left, or the turn
+        # timed out). A thread cannot be cancelled, so the agent checks this at
+        # its next step: no further model text, and no tool body runs.
+        abandoned = threading.Event()
 
         # Callback handler: forward text tokens from the agent thread.
         def streaming_callback(**kwargs):
+            if abandoned.is_set():
+                raise TurnAbandoned("No one is reading this turn any more")
             if "data" in kwargs:
                 try:
                     asyncio.run_coroutine_threadsafe(
@@ -1848,6 +1796,11 @@ class EnhancedChatService:
                 )
 
                 def on_before_tool(event: BeforeToolCallEvent):
+                    if abandoned.is_set():
+                        # Before the audit insert: a cancelled tool never ran,
+                        # so it leaves no tool_audit row.
+                        event.cancel_tool = "The shopper left before this tool ran."
+                        return
                     tool_use = getattr(event, "tool_use", None) or {}
                     tool_name = tool_use.get("name", "") if isinstance(tool_use, dict) else ""
                     tool_input = tool_use.get("input", {}) if isinstance(tool_use, dict) else {}
@@ -1968,6 +1921,8 @@ class EnhancedChatService:
                     logger.warning("Persona ContextVar reset failed: %s", exc)
                 persona_token = None
 
+        releases.append(_reset_persona_token)
+
         # The Router's agent is built here, after the persona and skill
         # ContextVars are live, so its factory picks them up at construction
         # time. Everything after this point treats ``orchestrator`` as a plain
@@ -1991,17 +1946,39 @@ class EnhancedChatService:
             finally:
                 await queue.put({"_done": True})
 
-        # The limits the shopper stated earlier stay in force for this
-        # session's catalog tools until the shopper changes or releases them.
-        # Bound here, beside the evidence channel, so the task copies both
-        # into the tools' context and the same ``finally`` releases both.
-        requirements_turn = active_requirements.bind_turn(
-            session_id=session_id,
-            principal=turn_identity.principal_sub,
-            message=message,
-            conversation_history=conversation_history,
-        )
-        evidence_channel = tool_evidence.open_channel()
+        # What this turn opens for its tools, each with its release: the shopper's
+        # standing limits (in force for this session's catalog tools until the shopper
+        # changes or releases them), the evidence channel and the embedding spend cell.
+        # Opened here, before the task, so the task copies all three into the tools'
+        # context. Registered before the first opens, so one that opened before a later
+        # open failed is still released.
+        turn_scope: List[Tuple[str, Callable[[Any], None], Any]] = []
+
+        def _release_turn_scope() -> None:
+            """Release what this turn opened, newest first and once each.
+
+            A stream closed from another context cannot reset these tokens; that is
+            logged rather than raised, so the remaining releases still run.
+            """
+            while turn_scope:
+                name, release, token = turn_scope.pop()
+                try:
+                    release(token)
+                except (ValueError, RuntimeError) as exc:
+                    logger.warning("Releasing the turn's %s failed: %s", name, exc)
+
+        releases.append(_release_turn_scope)
+        turn_scope.append(("requirements scope", active_requirements.reset_turn,
+                           active_requirements.bind_turn(
+                               session_id=session_id,
+                               principal=turn_identity.principal_sub,
+                               message=message,
+                               conversation_history=conversation_history,
+                           )))
+        turn_scope.append(("evidence channel", tool_evidence.close_channel,
+                           tool_evidence.open_channel()))
+        turn_scope.append(("embedding spend", embeddings.close_turn_spend,
+                           embeddings.open_turn_spend()))
         task = asyncio.create_task(run_orchestrator())
 
         # --- Process events from queue in real-time ---
@@ -2009,106 +1986,122 @@ class EnhancedChatService:
         products_buffered = []  # Hold products until text streams first
         current_tool = None
         timed_out = False
-        price_limit = _effective_price_limit(message, conversation_history)
+        # The turn's card ceiling is the search plan's, read from the requirements
+        # module once a catalog tool has read the turn (see turn_ceiling).
+        price_limit: float | None = None
         # The handoff payload from ask_a_person. Emitted as a dedicated SSE
         # event after streaming completes and used to suppress product cards:
         # the answer is the handoff, not a shelf of options.
         escalation_payload: Optional[Dict[str, Any]] = None
 
-        while True:
-            try:
-                event = await asyncio.wait_for(queue.get(), timeout=120)
-            except asyncio.TimeoutError:
-                timed_out = True
-                yield classify_chat_error("Agent execution timed out")
-                task.cancel()
-                break
+        try:
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=120)
+                except asyncio.TimeoutError:
+                    timed_out = True
+                    yield classify_chat_error("Agent execution timed out")
+                    abandoned.set()
+                    task.cancel()
+                    break
 
-            if "_done" in event:
-                break
+                if "_done" in event:
+                    break
 
-            # Tool started (from BeforeToolCallEvent hook)
-            if "_tool_start" in event:
-                tool_name = event["_tool_start"]
-                call_id = event.get("_call_id")
-                tool_starts[call_id or tool_name] = time.time()
-                logger.info(f"🔧 tool_start | {tool_name}")
-                yield steps.running(tool_name, event.get("_input"), call_id=call_id)
-                if tool_name not in AGENT_LOCAL_TOOLS and tool_name != current_tool:
-                    current_tool = tool_name
-                    yield {"type": "tool_call", "tool": tool_name, "status": "executing"}
+                # Tool started (from BeforeToolCallEvent hook)
+                if "_tool_start" in event:
+                    tool_name = event["_tool_start"]
+                    call_id = event.get("_call_id")
+                    tool_starts[call_id or tool_name] = time.time()
+                    logger.info(f"🔧 tool_start | {tool_name}")
+                    yield steps.running(tool_name, event.get("_input"), call_id=call_id)
+                    if tool_name not in AGENT_LOCAL_TOOLS and tool_name != current_tool:
+                        current_tool = tool_name
+                        yield {"type": "tool_call", "tool": tool_name, "status": "executing"}
 
-            # Tool completed (from AfterToolCallEvent hook) — buffer products for later
-            elif "_tool_done" in event:
-                tool_name = event.get("_tool_done", "")
-                call_id = event.get("_call_id")
-                result_str = event.get("_result", "")
-                result_count = 0
-                # ask_a_person returns a structured handoff the chat surface
-                # renders as a contact card. The answer IS the handoff, so the
-                # products buffer is dropped at emit time.
-                if result_str and escalation_payload is None:
-                    escalation_payload = _scan_for_escalation(result_str)
-                if result_str:
-                    raw_products = ProductExtractor.extract(result_str)
-                    if raw_products:
-                        result_count = len(raw_products)
-                        formatted = await self._format_products(raw_products)
-                        # Enforce price limit from user query as safety net
-                        if price_limit:
-                            formatted = [p for p in formatted if p.get("price", 0) <= price_limit]
-                        # Deduplicate: skip products already buffered (by id or name)
-                        new_products = _new_unique_products(
-                            products_buffered,
-                            formatted,
-                        )
-                        products_buffered.extend(new_products)
-                tool_ms = int(
-                    (time.time() - tool_starts.pop(call_id or tool_name, time.time())) * 1000
-                )
-                if tool_name not in AGENT_LOCAL_TOOLS:
-                    tool_trace.append(
-                        {"tool": tool_name, "ms": tool_ms, "results": result_count}
+                # Tool completed (from AfterToolCallEvent hook) — buffer products for later
+                elif "_tool_done" in event:
+                    tool_name = event.get("_tool_done", "")
+                    call_id = event.get("_call_id")
+                    result_str = event.get("_result", "")
+                    result_count = 0
+                    # ask_a_person returns a structured handoff the chat surface
+                    # renders as a contact card. The answer IS the handoff, so the
+                    # products buffer is dropped at emit time.
+                    if result_str and escalation_payload is None:
+                        escalation_payload = _scan_for_escalation(result_str)
+                    if result_str:
+                        raw_products = ProductExtractor.extract(result_str)
+                        if raw_products:
+                            result_count = len(raw_products)
+                            formatted = await self._format_products(raw_products)
+                            # A card keeps the same ceiling the plan searched with.
+                            ceiling = active_requirements.turn_ceiling()
+                            if ceiling is not None:
+                                formatted = [
+                                    p for p in formatted if p.get("price", 0) <= ceiling
+                                ]
+                            # Deduplicate: skip products already buffered (by id or name)
+                            new_products = _new_unique_products(
+                                products_buffered,
+                                formatted,
+                            )
+                            products_buffered.extend(new_products)
+                    tool_ms = int(
+                        (time.time() - tool_starts.pop(call_id or tool_name, time.time())) * 1000
                     )
-                logger.info(
-                    f"✅ tool_done  | {tool_name:<30} | {tool_ms:>5}ms | results={result_count}"
-                )
+                    if tool_name not in AGENT_LOCAL_TOOLS:
+                        tool_trace.append(
+                            {"tool": tool_name, "ms": tool_ms, "results": result_count}
+                        )
+                    logger.info(
+                        f"✅ tool_done  | {tool_name:<30} | {tool_ms:>5}ms "
+                        f"| results={result_count}"
+                    )
 
-                yield steps.finished(
-                    tool_name,
-                    result_str,
-                    call_id=call_id,
-                    tool_input=event.get("_input"),
-                    duration_ms=tool_ms,
-                    audit_id=event.get("_audit_id"),
-                    evidence=event.get("_evidence"),
-                    outcome=event.get("_outcome"),
-                )
-                if tool_name not in AGENT_LOCAL_TOOLS:
-                    yield _completed_tool_event(tool_name, tool_ms)
-                # Reset streamed content — tells the frontend to clear
-                # the bubble so the agent's final text response starts
-                # fresh. Emitted for BOTH patterns.
-                #
-                # An earlier fix (a9338b0) skipped this for the
-                # dispatcher on the theory that specialists stream
-                # once continuously. That's wrong for any specialist
-                # that hits a tool — Bedrock's event loop runs two
-                # cycles (pre-tool reasoning, post-tool summary) and
-                # both fire the callback. Without the reset, the
-                # post-tool prose concatenates onto the pre-tool
-                # tokens and the bubble shows duplicated phrases
-                # with sub-word overlaps at the boundary. The reset
-                # clears the pre-tool leakage so only the final
-                # summary shows.
-                yield {"type": "content_reset"}
+                    yield steps.finished(
+                        tool_name,
+                        result_str,
+                        call_id=call_id,
+                        tool_input=event.get("_input"),
+                        duration_ms=tool_ms,
+                        audit_id=event.get("_audit_id"),
+                        evidence=event.get("_evidence"),
+                        outcome=event.get("_outcome"),
+                    )
+                    if tool_name not in AGENT_LOCAL_TOOLS:
+                        yield _completed_tool_event(tool_name, tool_ms)
+                    # Reset streamed content — tells the frontend to clear
+                    # the bubble so the agent's final text response starts
+                    # fresh. Emitted for BOTH patterns.
+                    #
+                    # An earlier fix (a9338b0) skipped this for the
+                    # dispatcher on the theory that specialists stream
+                    # once continuously. That's wrong for any specialist
+                    # that hits a tool — Bedrock's event loop runs two
+                    # cycles (pre-tool reasoning, post-tool summary) and
+                    # both fire the callback. Without the reset, the
+                    # post-tool prose concatenates onto the pre-tool
+                    # tokens and the bubble shows duplicated phrases
+                    # with sub-word overlaps at the boundary. The reset
+                    # clears the pre-tool leakage so only the final
+                    # summary shows.
+                    yield {"type": "content_reset"}
 
-            elif "_text" in event:
-                # Stream text tokens to the client in real time
-                if not ttft_mark:
-                    ttft_mark.append(time.perf_counter())
-                    yield status_event(STATUS_WRITING)
-                yield {"type": "content_delta", "delta": event["_text"]}
+                elif "_text" in event:
+                    # Stream text tokens to the client in real time
+                    if not ttft_mark:
+                        ttft_mark.append(time.perf_counter())
+                        yield status_event(STATUS_WRITING)
+                    yield {"type": "content_delta", "delta": event["_text"]}
+        except BaseException:
+            # The shopper left mid-answer (a closed stream, a cancelled request):
+            # stop the agent; chat_stream releases the turn. The task ends at once,
+            # the thread at its next step.
+            abandoned.set()
+            task.cancel()
+            await asyncio.wait({task})
+            raise
 
         # --- Await orchestrator completion ---
         try:
@@ -2120,16 +2113,17 @@ class EnhancedChatService:
         finally:
             # The agent can no longer run, so nothing else needs the persona
             # preamble, the evidence channel or the requirements scope. Safe
-            # on exception paths too.
-            tool_evidence.close_channel(evidence_channel)
-            active_requirements.reset_turn(requirements_turn)
-            _reset_persona_token()
+            # on exception paths too. The spend, the ceiling and the shopper's
+            # limits are read first, while the turn's scope still holds them.
+            try:
+                embedding_cost = embeddings.turn_spend_usd()
+                price_limit = active_requirements.turn_ceiling()
+                active_requirements.remember_turn()
+            finally:
+                _release_turn_scope()
+                _reset_persona_token()
 
         if timed_out:
-            try:
-                db_query_log_var.reset(db_token)
-            except Exception:
-                pass
             return
 
         if orchestrator_error[0]:
@@ -2152,8 +2146,10 @@ class EnhancedChatService:
             )
         parsed = await self._parse_agent_response(response_text, message, conversation_history, has_tool_products=bool(products_buffered))
         continuity_rewritten = False
+        # A choice turn with no new search keeps the shortlist from history.
+        continuity_products: List[Dict[str, Any]] = []
         if _is_continuity_selection(message):
-            product_pool = products_buffered or parsed["products"]
+            product_pool = products_buffered
             (
                 parsed["text"],
                 reconciled_products,
@@ -2167,11 +2163,10 @@ class EnhancedChatService:
             )
             if products_buffered:
                 products_buffered = reconciled_products
-                parsed["products"] = []
                 await self._hydrate_catalog_card_metadata(products_buffered)
             else:
-                parsed["products"] = reconciled_products
-                await self._hydrate_catalog_card_metadata(parsed["products"])
+                continuity_products = reconciled_products
+                await self._hydrate_catalog_card_metadata(continuity_products)
             if continuity_rewritten:
                 response_text = parsed["text"]
                 logger.warning(
@@ -2196,10 +2191,9 @@ class EnhancedChatService:
                     len(products_buffered),
                 )
             products_buffered = selected_products
-        context_manager.add_message("assistant", parsed["text"])
 
         # A single generic line covers the case where Bedrock returns nothing.
-        if not parsed["text"] and not products_buffered and not parsed["products"]:
+        if not parsed["text"] and not products_buffered and not continuity_products:
             parsed["text"] = (
                 "I couldn't land on a clear answer. Try rephrasing or narrowing the ask."
             )
@@ -2228,7 +2222,7 @@ class EnhancedChatService:
         # The card renders downstream via the dedicated `escalation` event.
         if escalation_payload is not None:
             products_buffered = []
-            parsed["products"] = []
+            continuity_products = []
             logger.info("🤝 Products suppressed — handoff to a person in turn")
             yield {"type": "escalation", "escalation": escalation_payload}
             notice = credit_request_notice(escalation_payload)
@@ -2246,17 +2240,16 @@ class EnhancedChatService:
                     "total": len(products_buffered)
                 }
             products_sent = products_buffered
-        elif parsed["products"]:
-            # Fallback: send products extracted from response text
-            await self._attach_stock(parsed["products"])
-            for i, product in enumerate(parsed["products"]):
+        elif continuity_products:
+            await self._attach_stock(continuity_products)
+            for i, product in enumerate(continuity_products):
                 yield {
                     "type": "product",
                     "product": product,
                     "index": i,
-                    "total": len(parsed["products"])
+                    "total": len(continuity_products)
                 }
-            products_sent = parsed["products"]
+            products_sent = continuity_products
         elif persona_orders_for_cards:
             # Retrospective path: the specialist answered from the LTM
             # preamble without calling search_products, so no tool
@@ -2337,7 +2330,7 @@ class EnhancedChatService:
         # Strands OTEL spans; fall back to the legacy word-count estimate
         # when a provider does not emit usage attributes.
         token_count, estimated_cost, cost_breakdown = self._cost_from_agent_execution(
-            agent_execution, response_text
+            agent_execution, response_text, embedding_cost
         )
         total_ms = int((time.time() - start_time) * 1000)
 
@@ -2375,13 +2368,6 @@ class EnhancedChatService:
             },
         }
         yield _database_activity_event(db_queries_for_turn)
-        # Reset the ContextVar so a subsequent request on the same Task
-        # doesn't inherit this buffer. The token is set above with
-        # db_query_log_var.set(...).
-        try:
-            db_query_log_var.reset(db_token)
-        except Exception:
-            pass
 
         # End-of-turn telemetry: total latency, product count, tool waterfall.
         # Compact one-liner so the workshop terminal stays legible without

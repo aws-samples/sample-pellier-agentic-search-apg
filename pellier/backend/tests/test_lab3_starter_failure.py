@@ -299,17 +299,23 @@ def test_the_solution_passes_on_the_forged_calls(monkeypatch) -> None:
     assert "the same get_orders call with no signed-in customer: refused" in bound.evidence
 
 
-THEO_READS = [{"audit_id": 7, "turn_id": "turn-a", "customer_id": THEO}]
+BUILD = "b" * 64
+TOOLS = "d" * 64
+THEO_READS = [{"audit_id": 7, "turn_id": "turn-a", "customer_id": THEO,
+               "result_status": "success", "result_customer_id": THEO,
+               "deployed_fingerprint": BUILD, "deployed_tools_fingerprint": TOOLS}]
 
 
 def test_theos_own_reads_do_not_prove_the_binding_without_the_forged_call(monkeypatch) -> None:
     """The model names Theo by itself, so his reads look the same bound or unbound."""
-    unbound = lab3.judge_tickets(THEO_READS, _probe(lab_variants.STARTER, monkeypatch))
+    unbound = lab3.judge_tickets(THEO_READS, _probe(lab_variants.STARTER, monkeypatch), local=BUILD,
+                              tools_local=TOOLS)
     assert unbound.state == lab3.check.FAILED
     assert f"a call that names {JESSICA} would go out as {JESSICA}" in unbound.observed
     assert "SUPPORT_CALLER_BOUND_TOOLS" in unbound.next_step
 
-    bound = lab3.judge_tickets(THEO_READS, _probe(lab_variants.SOLUTION, monkeypatch))
+    bound = lab3.judge_tickets(THEO_READS, _probe(lab_variants.SOLUTION, monkeypatch), local=BUILD,
+                             tools_local=TOOLS)
     assert bound.state == lab3.check.PASSED
     assert bound.observed.endswith(f"a call that names {JESSICA} goes out as {THEO}")
 
@@ -320,6 +326,6 @@ def test_the_tickets_finding_is_unchecked_when_the_forged_call_cannot_run(monkey
         raise ModuleNotFoundError("strands.vended_plugins")
 
     monkeypatch.setattr(lab3, "source_catalog", broken)
-    finding = lab3.tickets_finding(THEO_READS)
+    finding = lab3.tickets_finding(THEO_READS, BUILD)
     assert finding.state == lab3.check.COULD_NOT_CHECK
     assert "ModuleNotFoundError: strands.vended_plugins" in finding.evidence[0]

@@ -6,10 +6,12 @@ Provides embedding generation for search queries and documents with
 asymmetric input types for improved retrieval quality.
 """
 
+import contextvars
 import logging
 import math
+import threading
 import time
-from typing import List
+from typing import List, Optional
 
 import boto3
 import json
@@ -29,6 +31,28 @@ _EMBEDDING_USD_PER_MILLION_INPUT_TOKENS = 0.12
 _EMBEDDING_PRICING_REVIEWED_ON = "2026-08-16"  # https://aws.amazon.com/bedrock/pricing/
 _TOTAL_EMBEDDING_INPUT_TOKENS = 0
 _TOTAL_EMBEDDING_COST = 0.0
+# Concurrent turns add to the totals and to their own turn's cell from worker threads.
+_SPEND_LOCK = threading.Lock()
+# One cell per chat turn. The agent's threads copy the turn's context, so they hold
+# the same cell and every embedding call the turn makes lands in it, and only there.
+_turn_spend: contextvars.ContextVar[Optional[List[float]]] = contextvars.ContextVar(
+    "pellier_turn_embedding_spend", default=None
+)
+
+
+def open_turn_spend() -> contextvars.Token:
+    """Start counting the current turn's embedding spend; reset with ``close_turn_spend``."""
+    return _turn_spend.set([0.0])
+
+
+def close_turn_spend(token: contextvars.Token) -> None:
+    _turn_spend.reset(token)
+
+
+def turn_spend_usd() -> float:
+    """What this turn's own embedding calls are estimated to cost; cache hits count zero."""
+    cell = _turn_spend.get()
+    return round(cell[0], 6) if cell else 0.0
 
 
 def get_cache_stats() -> dict:
@@ -206,10 +230,13 @@ class EmbeddingService:
             if normalize:
                 embedding = self._normalize_embedding(embedding)
 
-            _TOTAL_EMBEDDING_INPUT_TOKENS += billed_input_tokens
-            _TOTAL_EMBEDDING_COST += (
-                billed_input_tokens * _EMBEDDING_USD_PER_MILLION_INPUT_TOKENS / 1_000_000
-            )
+            cost = billed_input_tokens * _EMBEDDING_USD_PER_MILLION_INPUT_TOKENS / 1_000_000
+            cell = _turn_spend.get()
+            with _SPEND_LOCK:
+                _TOTAL_EMBEDDING_INPUT_TOKENS += billed_input_tokens
+                _TOTAL_EMBEDDING_COST += cost
+                if cell is not None:
+                    cell[0] += cost
 
             # Store in cache (1 hour TTL for embeddings)
             if cache:

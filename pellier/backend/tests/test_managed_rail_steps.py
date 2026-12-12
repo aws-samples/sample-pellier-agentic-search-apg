@@ -7,7 +7,7 @@ import asyncio
 import json
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import pytest
 from fastapi.testclient import TestClient
@@ -363,10 +363,13 @@ def _managed_catalog_turn(tool: str, result: Dict[str, Any]):
     return _managed
 
 
-def _receipt(receipt_id: int = 51) -> Dict[str, Any]:
+def _receipt(receipt_id: int = 51, saved: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """A receipt as the Lambda wrote it; ``saved`` adds the grid and panel lists a current
+    search saves, and without it the receipt is an older one that saved neither."""
     return {
         "receipt_id": receipt_id,
-        "retrieval_config": json.dumps({"search_method": "hybrid+rerank", "rrf_k": 60}),
+        "retrieval_config": json.dumps(
+            {"search_method": "hybrid+rerank", "rrf_k": 60, **(saved or {})}),
         "candidate_product_ids": json.dumps(["22", "65", "31"]),
         "vector_ranks": json.dumps({"65": 1, "22": 2}),
         "lexical_ranks": json.dumps({"22": 1}),
@@ -383,8 +386,8 @@ def _receipt(receipt_id: int = 51) -> Dict[str, Any]:
 class _ReceiptDB:
     """The turn's retrieval receipts, as the Lambda wrote them; no names are cited."""
 
-    def __init__(self, receipts: int = 1) -> None:
-        self.receipts = [_receipt(51 + index) for index in range(receipts)]
+    def __init__(self, receipts: int = 1, saved: Optional[Dict[str, Any]] = None) -> None:
+        self.receipts = [_receipt(51 + index, saved) for index in range(receipts)]
         self.receipt_reads = 0
 
     async def fetch_one(self, sql: str, *params: Any) -> Dict[str, Any]:
@@ -398,13 +401,20 @@ class _ReceiptDB:
         return []
 
 
+@pytest.mark.parametrize(("saved", "grid", "ranked", "older"), [
+    # A current receipt: the search set product 22 aside, and both lists say so.
+    ({"result_ids": ["65", "31"], "ranked_ids": ["65"]}, ["65", "31"], ["65"], False),
+    # An older receipt: the cited row first, then the pool by rerank score, then RRF order.
+    (None, ["65", "22", "31"], ["65", "22", "31"], True),
+])
 def test_a_managed_search_fills_the_grid_from_its_receipt(
-    managed_app: TestClient, monkeypatch: pytest.MonkeyPatch
+    managed_app: TestClient, monkeypatch: pytest.MonkeyPatch,
+    saved: Optional[Dict[str, Any]], grid: List[str], ranked: List[str], older: bool,
 ) -> None:
     monkeypatch.setattr(runtime_module, "run_agent_on_runtime_result", _managed_catalog_turn(
         "search_products", {"product_count": 1, "product_ids": ["65"], "status": "success"},
     ))
-    monkeypatch.setattr(app_module, "db_service", _ReceiptDB())
+    monkeypatch.setattr(app_module, "db_service", _ReceiptDB(saved=saved))
     body = managed_app.post(
         "/api/chat/stream",
         json={"message": "stoneware mugs", "conversation_history": [], "session_id": "sess-anna"},
@@ -412,12 +422,16 @@ def test_a_managed_search_fills_the_grid_from_its_receipt(
     events = _events(body)
     search = [event for event in events if event.get("type") == "step"][1]
     results = search["results"]
-    # The cited row first, then the pool by rerank score, then RRF order.
-    assert results["product_ids"] == ["65", "22", "31"]
+    assert results["product_ids"] == grid
     assert [tag["label"] for tag in results["limits"]] == ["$100 or less", "In stock"]
     assert results["filters"] is None and "no filter counts" in results["note"]
-    assert results["count"] == 3
-    assert search["builder"]["ranking"]["receipt_id"] == 51
+    assert results["count"] == len(grid)
+    ranking = search["builder"]["ranking"]
+    assert ranking["receipt_id"] == 51
+    assert [row["product_id"] for row in ranking["rows"]] == ranked
+    assert "no vector similarity or filter counts" in ranking["note"]
+    for note in (results["note"], ranking["note"]):
+        assert ("rebuilt from its pool" in note) is older
     tool_call = [event for event in events if event.get("type") == "tool_call"][0]
     assert "results" not in tool_call and "ranking" not in tool_call
 
@@ -552,3 +566,38 @@ def test_managed_product_cards_carry_warehouse_units(
     assert "inStock" not in cards[2]
     complete = [event for event in _events(body) if event.get("type") == "complete"][0]
     assert complete["response"]["products"][0]["inStock"] is True
+
+
+class _ProjectingReceiptDB(_ReceiptDB):
+    """Returns only the receipt columns the query selects, as PostgreSQL would."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.receipts[0]["merchandising_rules"] = json.dumps([{
+            "ruleId": "merch.milestone-home-gift.v1", "product": "Stoneware Mugs, Set of 2",
+            "fromRank": 2, "toRank": 1,
+        }])
+
+    async def fetch_all(self, sql: str, *params: Any) -> List[Dict[str, Any]]:
+        rows = await super().fetch_all(sql, *params)
+        if "pellier.retrieval_receipts" not in sql:
+            return rows
+        return [{key: value for key, value in row.items() if key in sql} for row in rows]
+
+
+def test_a_managed_receipt_keeps_the_rule_that_moved_a_product(
+    managed_app: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runtime_module, "run_agent_on_runtime_result", _managed_catalog_turn(
+        "search_products", {"product_count": 1, "product_ids": ["65"], "status": "success"},
+    ))
+    monkeypatch.setattr(app_module, "db_service", _ProjectingReceiptDB())
+    body = managed_app.post(
+        "/api/chat/stream",
+        json={"message": "stoneware mugs", "conversation_history": [], "session_id": "sess-anna"},
+    ).text
+    search = [event for event in _events(body) if event.get("type") == "step"][1]
+
+    assert search["builder"]["ranking"]["merchandising"][0]["rule_id"] == (
+        "merch.milestone-home-gift.v1"
+    )

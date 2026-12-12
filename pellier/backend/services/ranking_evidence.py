@@ -302,9 +302,12 @@ def ranking_from_receipt(
 ) -> Dict[str, Any]:
     """The managed-rail payload, read back from one ``retrieval_receipts`` row.
 
-    Final order is the cited rows first, then the rest of the pool by rerank
-    score, then by RRF order. The receipt carries no similarity and no filter
-    counts, and the payload says so rather than inventing them.
+    The rows are ``retrieval_config.ranked_ids``, the in-process panel's own
+    rows, so both rails rank exactly the products on the page. An older
+    receipt that saved none is rebuilt by :func:`receipt_final_order`, and
+    the note says it can include products the search set aside. The receipt
+    carries no similarity and no filter counts, and the payload says so
+    rather than inventing them.
     """
     names = names or {}
     candidates = [str(pid) for pid in _jsonb(receipt.get("candidate_product_ids"), [])]
@@ -319,7 +322,13 @@ def ranking_from_receipt(
 
     before = {pid: index + 1 for index, pid in enumerate(candidates)}
     moves = merchandising_moves(_jsonb(receipt.get("merchandising_rules"), []))
-    final = receipt_final_order(receipt)
+    config = _jsonb(receipt.get("retrieval_config"), {})
+    saved = config.get("ranked_ids")
+    final = ([str(pid) for pid in saved] if isinstance(saved, list)
+             else receipt_final_order(receipt))
+    note = "Read from the retrieval receipt: no vector similarity or filter counts on this rail"
+    if not isinstance(saved, list):
+        note = f"{note}. {OLDER_RECEIPT_RANKING_NOTE}"
     rows: List[Dict[str, Any]] = []
     for index, pid in enumerate(final[:top]):
         rows.append({
@@ -335,7 +344,6 @@ def ranking_from_receipt(
             "moved": _moved(before.get(pid), index + 1),
             "rule": _rule_for(names.get(pid), moves),
         })
-    config = _jsonb(receipt.get("retrieval_config"), {})
     return {
         "available": True,
         "rail": rail,
@@ -351,7 +359,7 @@ def ranking_from_receipt(
         "filters": None,
         "rows": rows,
         "merchandising": moves,
-        "note": "Read from the retrieval receipt: no vector similarity or filter counts on this rail",
+        "note": note,
     }
 
 
@@ -498,22 +506,40 @@ RECEIPT_RESULTS_NOTE = (
     "Read from the retrieval receipt: no filter counts, and no record of which "
     "requirements were kept from earlier"
 )
+OLDER_RECEIPT_RANKING_NOTE = (
+    "This older receipt saved no ranked list, so these rows are rebuilt from its pool "
+    "and can include products the search set aside"
+)
+OLDER_RECEIPT_RESULTS_NOTE = (
+    "This older receipt saved no result list, so this order is rebuilt from its pool "
+    "and can include products the search set aside"
+)
 
 
 def results_from_receipt(receipt: Dict[str, Any], *, rail: str = "gateway-mcp") -> Dict[str, Any]:
     """The managed rail's grid, read back from one ``retrieval_receipts`` row.
 
-    The receipt holds the result order and the plan, so the order and the
-    requirements carry over. It holds no filter counts and no record of which
-    requirements the shopper stated earlier, and the payload says so.
+    The search saved the grid it showed, after every filter and merchandising
+    rule, as ``retrieval_config.result_ids``; an empty list stays empty. A
+    receipt written before that field existed rebuilds the order from its pool
+    and says so, because that order can include products the search set aside.
+    The receipt holds no filter counts and no record of which requirements the
+    shopper stated earlier, and the payload says so.
     """
     plan = _jsonb(receipt.get("search_plan"), {})
+    config = _jsonb(receipt.get("retrieval_config"), {})
+    saved = config.get("result_ids") if isinstance(config, dict) else None
+    if isinstance(saved, list):
+        product_ids, note = [str(pid) for pid in saved], RECEIPT_RESULTS_NOTE
+    else:
+        product_ids = receipt_final_order(receipt)
+        note = f"{RECEIPT_RESULTS_NOTE}. {OLDER_RECEIPT_RESULTS_NOTE}"
     return results_payload(
-        product_ids=receipt_final_order(receipt),
+        product_ids=product_ids,
         limits=result_limits(plan if isinstance(plan, dict) else {}),
         filters=None,
         rail=rail,
-        note=RECEIPT_RESULTS_NOTE,
+        note=note,
     )
 
 

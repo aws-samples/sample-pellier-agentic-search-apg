@@ -212,7 +212,8 @@ def task_3b(rows: Optional[Dict[str, Any]], local_build: str,
         lab3_check.judge_build(rows.get("build"), local_build,
                                search_plan=lab3_check.deploy_search_plan()),
         (memory or lab3_check.memory_finding)(),
-        lab3_check.judge_tickets(rows.get("tickets") or []),
+        lab3_check.judge_tickets(rows.get("tickets") or [], local=local_build,
+                                 search_plan=lab3_check.deploy_search_plan()),
         *owned,
     ])
 
@@ -222,43 +223,58 @@ def task_3b(rows: Optional[Dict[str, Any]], local_build: str,
 # ---------------------------------------------------------------------------
 
 # Jessica's approved credit executed once. The write key is the approved review's
-# own, so the credit and the tool_audit row that applied it are found by that key
-# and by nothing else; a retry must leave both counts at one. A call that failed
-# or was refused before it leaves its own row with the key: an attempt, counted
-# apart, never the write.
+# own (``operator-review:<id>:<first 32 characters of its action_hash>``, as
+# ``store_tools.execution_idempotency_key`` derives it), so the credit and the
+# tool_audit row that applied it are found by that key and by nothing else; a retry
+# must leave both counts at one. The row that applied it is the Gateway's: a
+# successful call that was not a replay. A call that failed or was refused before it
+# leaves its own row with the key: an attempt, counted apart, never the write.
 LAB4_SQL = """
 SELECT sc.credit_id, sc.approval_id, sc.customer_id, sc.amount_cents,
        sc.idempotency_key,
        (a.args->>'amount_cents')::int AS approved_cents,
+       a.status AS approval_status,
+       'operator-review:' || a.id || ':' || left(coalesce(a.action_hash, ''), 32)
+         AS review_key,
        (SELECT count(*) FROM pellier.store_credits
          WHERE idempotency_key = sc.idempotency_key) AS credit_rows,
        (SELECT count(*) FROM pellier.tool_audit
          WHERE tool = 'give_store_credit'
+           AND caller = 'gateway'
            AND args->>'idempotency_key' = sc.idempotency_key
            AND (result->>'status' = 'success'
                 AND coalesce(result->>'idempotent_replay', 'false') <> 'true')) AS audit_rows,
        (SELECT count(*) FROM pellier.tool_audit
          WHERE tool = 'give_store_credit'
            AND args->>'idempotency_key' = sc.idempotency_key
-           AND (result->>'status' = 'success'
+           AND (caller = 'gateway'
+                AND result->>'status' = 'success'
                 AND coalesce(result->>'idempotent_replay', 'false') <> 'true') IS NOT TRUE)
          AS attempt_rows
   FROM pellier.store_credits sc
   JOIN pellier.approvals a ON a.id = sc.approval_id
  WHERE sc.customer_id = 'CUST-JESSICA'
+   AND a.customer_id = 'CUST-JESSICA'
+   AND a.tool = 'give_store_credit'
  ORDER BY sc.credit_id DESC
  LIMIT 1;
 """
 
+JESSICA_CREDIT_CENTS = 10000
+
 
 def credit_findings(row: Optional[Dict[str, Any]]) -> Dict[str, str]:
-    """One approved credit, recorded once, for the amount a person approved."""
+    """One approved credit of $100.00, recorded once under the approved review's own key."""
     if not row:
-        return {"once": NOT_YET, "amount": NOT_YET}
+        return {"once": NOT_YET, "amount": NOT_YET, "review": NOT_YET}
     once = int(row.get("credit_rows") or 0) == 1 and int(row.get("audit_rows") or 0) == 1
-    amount = row.get("approved_cents") is not None and int(row["approved_cents"]) == int(
-        row.get("amount_cents") or 0)
-    return {"once": PASSED if once else FAILED, "amount": PASSED if amount else FAILED}
+    amount = (row.get("approved_cents") is not None
+              and int(row["approved_cents"]) == int(row.get("amount_cents") or 0)
+              == JESSICA_CREDIT_CENTS)
+    review = (row.get("approval_status") == "approved" and bool(row.get("review_key"))
+              and row.get("idempotency_key") == row.get("review_key"))
+    return {"once": PASSED if once else FAILED, "amount": PASSED if amount else FAILED,
+            "review": PASSED if review else FAILED}
 
 
 def _observed(part: check.Finding) -> str:
@@ -288,7 +304,8 @@ def _combine(task: str, title: str, expected: str,
 def credit_finding(row: Optional[Dict[str, Any]]) -> check.Finding:
     """Jessica's approved credit, executed once for the approved amount."""
     title = "Jessica's approved credit was recorded once"
-    expected = "one store_credits row and the one tool_audit row that applied the approved review's key"
+    expected = ("one $100.00 store_credits row and the one Gateway tool_audit row that applied "
+                "the approved review's key")
     found = credit_findings(row)
     if not row:
         return check.Finding("4A", title, NOT_YET, expected, "no store credit yet", [],
@@ -298,14 +315,17 @@ def credit_finding(row: Optional[Dict[str, Any]]) -> check.Finding:
                 f"{check.counted(int(row.get('credit_rows') or 0), 'credit row')}, "
                 f"{check.counted(int(row.get('audit_rows') or 0), 'audit row')}, "
                 f"{row.get('amount_cents')} of "
-                f"{row.get('approved_cents')} cents approved"]
+                f"{row.get('approved_cents')} cents approved",
+                f"pellier.approvals review {row.get('approval_id')} is "
+                f"{row.get('approval_status') or 'unread'}; its key is {row.get('review_key')}"]
     attempts = int(row.get("attempt_rows") or 0)
     if attempts:
         evidence.append(f"tool_audit also keeps {check.counted(attempts, 'other attempt')} "
                         "that did not apply")
     state = PASSED if set(found.values()) == {PASSED} else FAILED
     return check.Finding("4A", title, state, expected,
-                         f"recorded once {found['once']}, approved amount {found['amount']}",
+                         f"recorded once {found['once']}, approved amount {found['amount']}, "
+                         f"approved review's key {found['review']}",
                          evidence, "read the rows for that key; a retry must add nothing.")
 
 

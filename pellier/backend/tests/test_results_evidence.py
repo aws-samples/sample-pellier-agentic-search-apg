@@ -23,8 +23,11 @@ import services.embeddings as embeddings_module
 import services.rerank as rerank_module
 from services import active_requirements, store_tools, tool_evidence
 from services.ranking_evidence import (
+    OLDER_RECEIPT_RANKING_NOTE,
+    OLDER_RECEIPT_RESULTS_NOTE,
     RECEIPT_RESULTS_NOTE,
     RESULT_IDS_MAX,
+    ranking_from_receipt,
     result_limits,
     results_from_receipt,
 )
@@ -455,12 +458,13 @@ def test_results_from_a_receipt_keep_its_order_and_say_what_it_lacks() -> None:
         "candidate_product_ids": json.dumps(["1", "3", "2", "4"]),
         "rerank_scores": json.dumps({"1": 0.4, "2": 0.9, "3": 0.8}),
         "citation_ids": json.dumps(["2", "3"]),
+        "retrieval_config": json.dumps({"result_ids": ["2", "3", "4"]}),
         "search_plan": json.dumps(
             {"hard_constraints": {"price_max_usd": 100.0, "in_stock_only": True}, "exclusions": ["candle"]}
         ),
     }
     results = results_from_receipt(receipt)
-    assert results["product_ids"] == ["2", "3", "1", "4"] and results["count"] == 4
+    assert results["product_ids"] == ["2", "3", "4"] and results["count"] == 3
     assert [tag["label"] for tag in results["limits"]] == ["$100 or less", "In stock", "No candles"]
     assert {tag["origin"] for tag in results["limits"]} == {None}
     assert results["filters"] is None and results["note"] == RECEIPT_RESULTS_NOTE
@@ -477,3 +481,135 @@ def test_a_budget_tag_names_whether_the_ceiling_admits_it() -> None:
         {"hard_constraints": {"price_max_usd": 99.99}}, carried=[], shopper_price=100.0,
     )
     assert tags == [{"kind": "budget", "label": "Under $100", "origin": "stated"}]
+
+
+# ---------------------------------------------------------------------------
+# The managed grid is the grid the search saved, never the pool re-derived
+# ---------------------------------------------------------------------------
+
+
+def _ratings(db: _FakeDB, rating_of: Dict[int, float], default: float) -> None:
+    for row in [*db.vector, *db.fts]:
+        row["rating"] = rating_of.get(int(row["product_id"]), default)
+
+
+def _search_and_its_receipt(
+    monkeypatch: pytest.MonkeyPatch, **kwargs: Any
+) -> tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
+    """One in-process search: the model's payload, the turn's evidence (the page's grid and
+    its ranking panel), and the receipt row as the managed rail reads it back (every JSON
+    column round-tripped)."""
+    written: List[Any] = []
+    real_params = store_tools.receipt_params
+
+    def spy(receipt: Any) -> List[Any]:
+        written.append(receipt)
+        return real_params(receipt)
+
+    monkeypatch.setattr(store_tools, "receipt_params", spy)
+    parsed, evidence = _search_in_turn(**kwargs)
+    assert len(written) == 1, "the search wrote one receipt"
+    row = json.loads(json.dumps(written[0].to_row(), default=str))
+    return parsed, evidence, row
+
+
+@pytest.mark.parametrize(
+    ("rating_of", "default", "shown"),
+    [
+        ({}, 4.5, 5),                        # full: nothing below the floor
+        ({1: 5.0, 7: 5.0, 16: 5.0}, 3.0, 3),  # partial: three products clear five stars
+        ({1: 3.0, 2: 4.9, 3: 4.8}, 4.0, 0),   # empty: the review's five-star case
+    ],
+)
+def test_the_managed_grid_is_exactly_the_local_grid(
+    db: _FakeDB, monkeypatch: pytest.MonkeyPatch,
+    rating_of: Dict[int, float], default: float, shown: int,
+) -> None:
+    _ratings(db, rating_of, default)
+    min_rating = 5.0 if rating_of else 0.0
+    parsed, evidence, receipt = _search_and_its_receipt(
+        monkeypatch, query="a vase", limit=5, min_rating=min_rating)
+    local = evidence["results"]
+
+    assert parsed["count"] == shown
+    managed = results_from_receipt(receipt)
+    assert managed["product_ids"] == local["product_ids"]
+    assert managed["count"] == local["count"]
+    assert managed["note"] == RECEIPT_RESULTS_NOTE
+    if min_rating:
+        rated = {str(row["product_id"]): row["rating"] for row in [*db.vector, *db.fts]}
+        assert all(rated[pid] >= min_rating for pid in managed["product_ids"])
+    if not shown:
+        assert managed["product_ids"] == [] and managed["count"] == 0
+
+
+@pytest.mark.parametrize(
+    ("rating_of", "default", "shown"),
+    [
+        ({}, 4.5, 5),                        # full: nothing below the floor
+        ({1: 5.0, 7: 5.0, 16: 5.0}, 3.0, 3),  # partial: three products clear five stars
+        ({1: 3.0, 2: 4.9, 3: 4.8}, 4.0, 0),   # empty: the review's five-star case
+    ],
+)
+def test_both_ranking_panels_rank_exactly_the_products_on_the_page(
+    db: _FakeDB, monkeypatch: pytest.MonkeyPatch,
+    rating_of: Dict[int, float], default: float, shown: int,
+) -> None:
+    _ratings(db, rating_of, default)
+    min_rating = 5.0 if rating_of else 0.0
+    # Two pool products above the shopper's $100 ceiling: the search sets them aside.
+    for row in [*db.vector, *db.fts]:
+        if int(row["product_id"]) in (2, 4):
+            row["price"] = 150.0
+    parsed, evidence, receipt = _search_and_its_receipt(
+        monkeypatch, query="a vase", limit=5, min_rating=min_rating)
+
+    local = [row["product_id"] for row in evidence["ranking"]["rows"]]
+    managed_payload = ranking_from_receipt(receipt)
+    managed = [row["product_id"] for row in managed_payload["rows"]]
+    assert managed == local
+    assert OLDER_RECEIPT_RANKING_NOTE not in managed_payload["note"]
+    grid = evidence["results"]["product_ids"]
+    assert local == grid[: len(local)], "the panel ranks the page's products, in its order"
+    cards = [product["productId"] for product in parsed["products"]]
+    assert local[: len(cards)] == cards
+    assert not {"2", "4"} & set(local)
+    if not shown:
+        assert local == []
+
+
+def test_an_older_receipt_without_a_saved_ranking_says_its_order_is_rebuilt() -> None:
+    receipt = {
+        "candidate_product_ids": json.dumps(["1", "3", "2", "4"]),
+        "rerank_scores": json.dumps({"1": 0.4, "2": 0.9, "3": 0.8}),
+        "citation_ids": json.dumps(["2", "3"]),
+        "retrieval_config": json.dumps({"search_method": "hybrid+rerank"}),
+    }
+    ranking = ranking_from_receipt(receipt)
+    assert [row["product_id"] for row in ranking["rows"]] == ["2", "3", "1", "4"]
+    assert OLDER_RECEIPT_RANKING_NOTE in ranking["note"]
+
+
+def test_an_older_receipt_without_a_saved_grid_says_its_order_is_rebuilt() -> None:
+    receipt = {
+        "candidate_product_ids": json.dumps(["1", "3", "2", "4"]),
+        "rerank_scores": json.dumps({"1": 0.4, "2": 0.9, "3": 0.8}),
+        "citation_ids": json.dumps(["2", "3"]),
+        "retrieval_config": json.dumps({"search_method": "hybrid+rerank"}),
+        "search_plan": json.dumps({}),
+    }
+    results = results_from_receipt(receipt)
+    assert results["product_ids"] == ["2", "3", "1", "4"]
+    assert results["note"] == f"{RECEIPT_RESULTS_NOTE}. {OLDER_RECEIPT_RESULTS_NOTE}"
+
+
+def test_a_saved_empty_grid_stays_empty() -> None:
+    receipt = {
+        "candidate_product_ids": json.dumps(["1", "3"]),
+        "citation_ids": json.dumps([]),
+        "retrieval_config": json.dumps({"result_ids": []}),
+        "search_plan": json.dumps({}),
+    }
+    results = results_from_receipt(receipt)
+    assert results["product_ids"] == [] and results["count"] == 0
+    assert results["note"] == RECEIPT_RESULTS_NOTE

@@ -108,9 +108,32 @@ pellier_agentcore_init() {
   fi
 }
 
+# A deploy builds the Runtime from pyproject.toml, which takes the newest release of every
+# dependency; render_agentcore_project.runtime_build_environment pins that build to the
+# staged uv.lock through UV_CONSTRAINT, as the Python deploys do. Printed, so a missing lock
+# stops the deploy before the CLI starts.
+_agentcore_build_constraint() {
+  "$PYTHON" - "$AGENTCORE_PROJECT" "$REPO/scripts/deploy" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[2])
+from render_agentcore_project import runtime_build_environment
+
+try:
+    print(runtime_build_environment(Path(sys.argv[1]), {})["UV_CONSTRAINT"])
+except RuntimeError as exc:
+    raise SystemExit(str(exc))
+PY
+}
+
 _agentcore() {
   (
     cd "$AGENTCORE_PROJECT" || exit 1
+    if [[ "${1:-}" == "deploy" ]]; then
+      UV_CONSTRAINT="$(_agentcore_build_constraint)" || exit 1
+      export UV_CONSTRAINT
+    fi
     # The CLI expects an endpoint alias; Pellier's parent environment stores an ARN.
     export AGENTCORE_RUNTIME_ENDPOINT=DEFAULT
     if command -v agentcore >/dev/null 2>&1; then
