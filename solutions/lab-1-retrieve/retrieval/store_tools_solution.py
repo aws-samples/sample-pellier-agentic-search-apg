@@ -49,7 +49,6 @@ from services.retrieval_receipt import INSERT_SQL as RECEIPT_INSERT_SQL
 from services.retrieval_receipt import build_receipt, receipt_params
 from services.search_plan import (
     STRATEGY_HYBRID,
-    STRATEGY_HYBRID_RERANK,
     STRATEGY_VECTOR,
     build_plan,
 )
@@ -1390,7 +1389,7 @@ def _run_pass(
     )
     if (
         is_replaced is not None
-        and plan.retrieval_strategy == STRATEGY_HYBRID_RERANK
+        and plan.retrieval_strategy not in (STRATEGY_VECTOR, STRATEGY_HYBRID)
         and is_replaced(len(candidates))
     ):
         ranked = [{**row, "rerank_score": None} for row in candidates[:pool_k]]
