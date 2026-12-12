@@ -41,7 +41,6 @@ function renderBody(messages: AgentChatMessage[]) {
         onEditRequest={vi.fn()}
         onAuthenticate={vi.fn()}
         addToCart={vi.fn()}
-        persona={null}
       />
     </MemoryRouter>,
   )

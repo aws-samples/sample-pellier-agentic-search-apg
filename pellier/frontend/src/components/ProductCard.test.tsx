@@ -1,6 +1,11 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const addToCart = vi.fn()
+let bag: { items: Array<{ productId: number }>; addToCart: typeof addToCart } | undefined
+vi.mock('../contexts/CartContext', () => ({ useOptionalCart: () => bag }))
+
 import ProductCard from './ProductCard'
 import type { PellierProduct } from '../services/types'
 
@@ -50,5 +55,44 @@ describe('ProductCard', () => {
     expect(container.querySelector('.pellier-card-color')).toBeNull()
     rerender(<MemoryRouter><ProductCard product={{ ...PRODUCT, name: 'Linen Overshirt', color: 'Olive' }} index={0} showColor /></MemoryRouter>)
     expect(container.querySelector('.pellier-card-color')).toHaveTextContent('Olive')
+  })
+
+  describe('quick add', () => {
+    beforeEach(() => {
+      addToCart.mockReset()
+      bag = { items: [], addToCart }
+    })
+
+    it('adds the piece once, as a quick add, and then says it is in the bag', () => {
+      const view = renderCard()
+      fireEvent.click(screen.getByRole('button', { name: 'Add Waffle Bath Robe to your bag' }))
+      expect(addToCart).toHaveBeenCalledTimes(1)
+      expect(addToCart).toHaveBeenCalledWith({
+        productId: 905, name: 'Waffle Bath Robe', price: 64, image: PRODUCT.imageUrl, origin: 'search-quick-add',
+      })
+      bag = { items: [{ productId: 905 }], addToCart }
+      view.rerender(<MemoryRouter><ProductCard product={PRODUCT} index={0} /></MemoryRouter>)
+      expect(screen.getByRole('button', { name: 'Waffle Bath Robe is in your bag' })).toHaveAttribute('data-added', 'true')
+    })
+
+    it('shows a piece already in the bag as added', () => {
+      bag = { items: [{ productId: 905 }], addToCart }
+      renderCard()
+      expect(screen.getByRole('button', { name: 'Waffle Bath Robe is in your bag' })).toBeInTheDocument()
+    })
+
+    it('offers none for a piece that is sold out or not verified', () => {
+      const { unmount } = renderCard({ ...PRODUCT, quantity: 0 })
+      expect(screen.queryByTestId('product-card-add-905')).toBeNull()
+      unmount()
+      renderCard({ ...PRODUCT, quantity: undefined })
+      expect(screen.queryByTestId('product-card-add-905')).toBeNull()
+    })
+
+    it('offers none where there is no bag', () => {
+      bag = undefined
+      renderCard()
+      expect(screen.queryByTestId('product-card-add-905')).toBeNull()
+    })
   })
 })

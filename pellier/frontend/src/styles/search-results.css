@@ -12,71 +12,138 @@
 .results-shell {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  padding-top: clamp(20px, 3vh, 32px);
+  gap: 20px;
+  padding-top: clamp(12px, 2vh, 24px);
   padding-bottom: clamp(48px, 7vh, 80px);
 }
 
 .results-head {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
-.results-gridhead {
-  margin-bottom: 0;
+/* The way back: a quiet link above the heading. */
+.results-back {
+  display: inline-flex;
+  align-self: flex-start;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dl-ink-2);
+  font: 400 15px/1.4 var(--dl-font-sans);
+  cursor: pointer;
 }
 
-.results-gridhead .pellier-statement {
+.results-back:hover {
+  color: var(--dl-ink);
+}
+
+.results-back:focus-visible {
+  outline: 2px solid var(--dl-accent);
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+
+.results-titlerow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+
+.results-titles {
   min-width: 0;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
+  flex: 1 1 320px;
 }
 
-.results-count {
-  flex-shrink: 0;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
+.results-title {
+  font-size: clamp(36px, 4.4vw, 60px);
+  letter-spacing: -0.045em;
+  line-height: 1.02;
+}
+
+/* The question, as asked: two lines at most, quoted, quiet. */
+.results-query {
+  display: -webkit-box;
+  max-width: 62ch;
+  margin: 10px 0 0;
+  overflow: hidden;
+  color: var(--dl-ink-2);
+  font: 400 16px/1.5 var(--dl-font-sans);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.results-titlerow .pellier-hero {
+  flex: 0 1 420px;
+  width: min(100%, 420px);
+}
+
+.results-titlerow .pellier-hero-inner {
+  padding: 0;
+}
+
+.results-titlerow .pellier-askfield {
+  padding: 4px 4px 4px 16px;
+  border-radius: var(--dl-r-pill);
+  box-shadow: none;
+}
+
+.results-titlerow .pellier-askfield input {
+  height: 36px;
+  font-size: 15px;
+}
+
+.results-titlerow .pellier-send {
+  width: 36px;
+  height: 36px;
 }
 
 .results-status {
   align-self: flex-start;
 }
 
+/* The requirements the search applied, each ticked, then the count. */
 .results-limits {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
+  gap: 8px 26px;
+}
+
+.results-limit {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dl-ink);
+  font: 400 15px/1.4 var(--dl-font-sans);
+}
+
+.results-limit svg {
+  flex-shrink: 0;
+  color: var(--dl-ink-2);
 }
 
 .results-limit-origin {
-  margin-left: 6px;
-  padding-left: 6px;
-  border-left: 1px solid currentColor;
+  margin-left: 8px;
+  padding-left: 8px;
+  border-left: 1px solid var(--dl-line-strong);
+  color: var(--dl-muted);
   font-weight: 400;
 }
 
-.results-clear {
-  min-height: 32px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--dl-ink-2);
-  font: 400 14.5px/1.4 var(--dl-font-sans);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-
-.results-clear:hover {
-  color: var(--dl-ink);
-}
-
-.results-clear:focus-visible {
-  outline: 2px solid var(--dl-accent);
-  outline-offset: 3px;
-  border-radius: 3px;
+.results-count {
+  margin-left: auto;
+  color: var(--dl-muted);
+  font: 400 14px/1.4 var(--dl-font-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .results-notice,
@@ -96,31 +163,48 @@
   padding-top: clamp(20px, 3vh, 32px);
 }
 
-/* "How it ranked" on the page: the dock's panel, given room. */
-.results-ranking.tn-rank {
-  margin-top: 0;
-  padding: 16px 18px;
-  gap: 12px;
-  border-radius: var(--dl-r-card);
+/* The pieces: the leading three, the ranking strip, then the rest. */
+.results-cards {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(24px, 4vh, 40px);
 }
 
-.results-ranking .tn-rank-head b {
-  font-size: 16px;
+.results-lead {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
 }
 
-.results-ranking .tn-rank-table {
-  min-width: 640px;
+.results-lead .pellier-card-photo {
+  aspect-ratio: 9 / 10;
 }
 
-.results-ranking .tn-rank-row {
-  grid-template-columns: 64px minmax(160px, 1.4fr) 80px 120px minmax(150px, 1.4fr) 70px;
-  gap: 12px;
-  padding: 8px 0;
-  font-size: 14px;
+.results-more {
+  font-size: clamp(24px, 2.2vw, 30px);
+  font-weight: 500;
+  letter-spacing: -0.03em;
 }
 
-.results-ranking .tn-rank-hdr {
-  font-size: 12.5px;
+.results-cards .results-more {
+  margin-bottom: -10px;
+}
+
+@media (max-width: 640px) {
+  /* A phone swipes the leading three. */
+  .results-lead {
+    grid-auto-columns: 78%;
+    grid-auto-flow: column;
+    grid-template-columns: none;
+    margin-inline: calc(var(--pellier-gutter) * -1);
+    overflow-x: auto;
+    padding-inline: var(--pellier-gutter);
+    scroll-padding-inline: var(--pellier-gutter);
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+  .results-lead > * { scroll-snap-align: start; }
+  .results-lead::-webkit-scrollbar { display: none; }
 }
 
 /* Builder view: which of the turn's catalog calls the table shows. */
@@ -201,7 +285,7 @@
 
 .results-skeleton-photo {
   display: block;
-  aspect-ratio: 4 / 5;
+  aspect-ratio: 9 / 10;
   border-radius: var(--dl-r-card);
   background: var(--dl-paper-2);
 }
@@ -251,19 +335,8 @@
   font-weight: 500;
 }
 
-/* The home hero, folded to its bar while results show, so the grid is
-   above the fold. */
-.pellier-hero[data-compact='true'] .pellier-hero-inner {
-  padding-top: clamp(14px, 2vh, 22px);
-  padding-bottom: 0;
-}
-
 @media (max-width: 560px) {
-  .results-gridhead {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-  }
+  .results-titlerow .pellier-hero { flex-basis: 100%; width: 100%; }
 
   .results-empty {
     padding: 20px;

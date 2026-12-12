@@ -26,7 +26,7 @@ lab4_policy = importlib.import_module("lab4_policy")
 trace = importlib.import_module("trace_agentcore_calls")
 
 CARD_SOURCE = (REPO / "pellier" / "frontend" / "src" / "operator" / "components"
-               / "ProposedCreditCard.tsx")
+               / "creditChecks.ts")
 
 
 @pytest.fixture(autouse=True)

@@ -2,20 +2,12 @@
  * Header — the storefront's local row beneath the shared SurfaceNavigation.
  *
  * Shop, Stories and About stay local; the shared bar owns the wordmark, the
- * surface switch, the theme control and the Ask Pellier button. Persona and
- * bag controls preserve their existing interaction and identity boundaries.
+ * surface switch, the theme control, the Ask Pellier button, the bag and the
+ * shopper chip.
  *
- * Signed-out visitors see a "Choose a shopper" pill. Once a shopper is signed
- * in, the same pill shows them and opens the shared portrait-led PersonaModal
- * to switch shopper or sign out. Choosing a shopper is a real sign-in with
- * their demo account. While Ask Pellier is docked open on a desktop width,
- * the pill steps aside for the panel's "Signed in as" chips, so one chooser
- * is on screen at a time; it returns when the panel closes and on phones.
- *
- * The pill names only the shopper session that answered `/api/auth/me`, never
- * the edit on screen, and never the staff session the same browser may hold
- * on the Operator. When the edit and the session disagree (a sign-in that
- * succeeded while opening the edit failed), the pill names the session.
+ * The bag and the shopper chip sit at the right end of the shared bar on
+ * Storefront routes (StorefrontControls), so this row holds the destinations
+ * and, on a narrow screen, the navigation menu.
  *
  * Copy comes from `copy.ts`. Every color is a token. The row's ground,
  * hairline and stacking are `.pellier-storefront-header` in
@@ -24,20 +16,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { useCart } from '../contexts/CartContext'
-import { usePersona } from '../contexts/PersonaContext'
 import { useUI } from '../contexts/UIContext'
-import { NAV, SHOPPER } from '../copy'
-import { Avatar } from '../design/primitives'
-import { getPersonaPhoto } from '../data/personaPhotos'
-import { IconButton } from '../design/primitives'
-import PersonaModal from './PersonaModal'
+import { NAV } from '../copy'
 import AnnouncementBar from './AnnouncementBar'
-import { shopperName, useSignedInShopper } from '../hooks/useShopperSignIn'
+import { BagButton, ShopperChip, useControlsInRow } from './StorefrontControls'
 import {
-  ShoppingBag,
-  User as UserIcon,
-  ChevronDown,
   Menu,
   X,
 } from 'lucide-react'
@@ -105,84 +88,6 @@ function NavLink({ item, label, current, onClick }: NavLinkProps) {
 }
 
 // ---------------------------------------------------------------------------
-// Persona control
-// ---------------------------------------------------------------------------
-
-function SignedOutPersonaTrigger({
-  open,
-  onOpen,
-}: {
-  open: boolean
-  onOpen: () => void
-}) {
-  // The signed-out pill and the signed-in pill open the same shopper chooser,
-  // which the header owns.
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      data-testid="persona-pill"
-      className="pellier-account-pill flex min-h-[44px] items-center gap-2 px-3.5 text-[14.5px]"
-      aria-label={SHOPPER.CHOOSE}
-      aria-haspopup="dialog"
-      aria-expanded={open}
-    >
-      <UserIcon className="w-4 h-4" aria-hidden />
-      <span className="hidden whitespace-nowrap sm:inline">{SHOPPER.CHOOSE}</span>
-      <span className="hidden whitespace-nowrap min-[360px]:inline sm:hidden">Shopper</span>
-    </button>
-  )
-}
-
-function AuthenticatedPersonaTrigger({ shopper }: { shopper: string }) {
-  const { persona } = usePersona()
-  const [open, setOpen] = useState(false)
-  // The edit describes the session only when it is the same shopper's.
-  const edit = persona?.id === shopper ? persona : null
-  const name = edit?.display_name ?? shopperName(shopper)
-
-  return (
-    <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        data-testid="persona-pill"
-        className="pellier-account-pill pellier-account-pill-active flex min-h-[44px] items-center gap-2 py-1 pl-1 pr-3 text-[14.5px]"
-        aria-expanded={open}
-        aria-haspopup="dialog"
-      >
-        <Avatar
-          initial={edit?.avatar_initial ?? name}
-          bgColor={edit?.avatar_color}
-          photoUrl={getPersonaPhoto(shopper)}
-          size="sm"
-        />
-        <span className="max-w-[118px] truncate text-[14px] font-medium">
-          {name}
-        </span>
-        <ChevronDown size={14} className="opacity-60" aria-hidden />
-      </button>
-      <PersonaModal open={open} onClose={() => setOpen(false)} />
-    </>
-  )
-}
-
-function PersonaAccountControl({
-  chooserOpen,
-  onOpenChooser,
-}: {
-  chooserOpen: boolean
-  onOpenChooser: () => void
-}) {
-  const shopper = useSignedInShopper()
-  return shopper ? (
-    <AuthenticatedPersonaTrigger shopper={shopper} />
-  ) : (
-    <SignedOutPersonaTrigger open={chooserOpen} onOpen={onOpenChooser} />
-  )
-}
-
-// ---------------------------------------------------------------------------
 // Header
 // ---------------------------------------------------------------------------
 
@@ -199,17 +104,13 @@ function StorefrontNavigation({
   current = 'home',
   onNavigate,
 }: HeaderProps) {
-  const { items: cartItems, setCartOpen } = useCart()
   const { openModal } = useUI()
-  const signedInAs = useSignedInShopper()
   const headerRef = useRef<HTMLElement>(null)
   const menuToggleRef = useRef<HTMLButtonElement>(null)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
-  const [chooserOpen, setChooserOpen] = useState(false)
   const reduceMotion = Boolean(useReducedMotion())
-  const cartItemCount = cartItems.reduce((sum, item) => sum + item.quantity, 0)
+  const controlsInRow = useControlsInRow()
   const navItems = NAV_ITEMS
-  const openChooser = useCallback(() => setChooserOpen(true), [])
 
   const handleNavigate = useCallback(
     (item: NavItem) => {
@@ -239,7 +140,7 @@ function StorefrontNavigation({
     }
     // On a desktop the links are inline; on a phone they move to the shared bar's menu.
     const desktop = window.matchMedia('(min-width: 1024px)')
-    const phone = window.matchMedia('(max-width: 560px)')
+    const phone = window.matchMedia('(max-width: 780px)')
     const closeOnDesktop = () => { if (desktop.matches || phone.matches) setMobileMenuOpen(false) }
     window.addEventListener('keydown', handleKeyDown)
     document.addEventListener('pointerdown', handleOutside)
@@ -283,32 +184,9 @@ function StorefrontNavigation({
 
           <Link to="/#shop" className="pellier-nav-link whitespace-nowrap lg:hidden">The collection</Link>
 
-          {/* Right: persona, bag, menu */}
+          {/* Right: the bag and the chip where the shared bar has no room for them, then the menu on a narrow screen */}
           <div className="flex items-center gap-1.5 justify-end min-w-0">
-            {/* Hidden while Ask Pellier is docked open on a desktop width: the
-                panel's "Signed in as" chips do the same job there
-                (chat-drawer.css). */}
-            <div className="pellier-header-chooser">
-              <PersonaAccountControl chooserOpen={chooserOpen} onOpenChooser={openChooser} />
-            </div>
-
-            <div className="relative">
-              <IconButton
-                icon={<ShoppingBag className="w-5 h-5" />}
-                ariaLabel="Bag"
-                onClick={() => setCartOpen(true)}
-                size="md"
-              />
-              {cartItemCount > 0 && (
-                <span
-                  data-testid="bag-count"
-                  className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center text-[11px] font-semibold bg-ink text-on-ink pointer-events-none"
-                >
-                  {cartItemCount}
-                </span>
-              )}
-            </div>
-
+            {controlsInRow ? <><ShopperChip /><BagButton /></> : null}
             <button
               ref={menuToggleRef}
               type="button"
@@ -381,9 +259,6 @@ function StorefrontNavigation({
           ) : null}
         </AnimatePresence>
       </nav>
-      {!signedInAs ? (
-        <PersonaModal open={chooserOpen} onClose={() => setChooserOpen(false)} />
-      ) : null}
     </header>
   )
 }

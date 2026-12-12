@@ -38,7 +38,6 @@ function renderBody(messages: AgentChatMessage[], builderView = true) {
       onEditRequest={vi.fn()}
       onAuthenticate={vi.fn()}
       addToCart={vi.fn()}
-      persona={null}
       builderView={builderView}
     />,
   )
@@ -91,7 +90,6 @@ describe('the answer chapter of the tour', () => {
         onEditRequest={vi.fn()}
         onAuthenticate={vi.fn()}
         addToCart={vi.fn()}
-        persona={null}
         builderView
       />,
     )

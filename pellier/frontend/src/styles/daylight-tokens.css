@@ -23,17 +23,17 @@
   color-scheme: light;
 
   /* ---------- Color: surfaces ---------- */
-  --dl-bg:           #ffffff;
-  --dl-dock:         #fafaf8;
+  --dl-bg:           #fdfcf9;
+  --dl-dock:         #f6f4ee;
   --dl-paper:        #ffffff;
-  --dl-paper-2:      #f4f4f1;
+  --dl-paper-2:      #f3f0e9;
   /* A raised surface for the one selected item in a list: a soft top light, a hairline
      edge and a shadow instead of a colored side bar. */
-  --dl-raised:        linear-gradient(180deg, #ffffff 0%, #f7f7f4 100%);
+  --dl-raised:        linear-gradient(180deg, #ffffff 0%, #f8f6f1 100%);
   --dl-raised-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 0 1px rgba(17, 17, 16, 0.06),
                       0 10px 24px rgba(17, 17, 16, 0.1);
-  --dl-line:         #e9e9e5;
-  --dl-line-strong:  #d6d6d1;
+  --dl-line:         #e9e5dc;
+  --dl-line-strong:  #d8d3c8;
 
   /* ---------- Color: ink ---------- */
   --dl-ink:          #111110;
@@ -44,7 +44,7 @@
 
   /* ---------- Color: accent (copper) ---------- */
   --dl-accent:       #9a4d20;
-  --dl-accent-soft:  #f6ece3;
+  --dl-accent-soft:  #f6ece6;
   --dl-accent-ink:   #9a4d20;
   /* Copper on an ink-filled control: the other theme's copper, so a dot on
      a black button in light and on an ivory button in dark both read. */

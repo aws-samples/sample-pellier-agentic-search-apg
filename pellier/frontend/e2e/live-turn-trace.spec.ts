@@ -115,7 +115,10 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(drawer.getByTestId('turn-fold')).toBeVisible({ timeout: 30_000 })
     const panel = page.getByTestId('results-view').getByTestId('ranking-panel')
     await expect(panel).toBeVisible({ timeout: 15_000 })
-    await expect(panel.getByText('Kept 64 of 100', { exact: true })).toBeVisible()
+    await expect(panel.getByRole('button', { name: /Compare all/ })).toBeVisible()
+    await panel.getByRole('button', { name: /Compare all/ }).click()
+    await expect(page.getByTestId('ranking-fit')).toHaveText('64 of 100 kept')
+    await page.getByTestId('ranking-back').click()
     // The verified principal for the turn, as the relay delivered it.
     await drawer.getByTestId('turn-fold').click()
     await expect(drawer.getByTestId('turn-principal')).toHaveText('IdentityWorkshop sign-in, CUST-ANNA')

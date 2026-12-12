@@ -3,61 +3,6 @@
  * Every color is a token, so the dark theme needs nothing here.
  * ======================================================================== */
 
-/* ---- Persona cover banner ----
- * The persona-matched photograph above the thread, in a rounded frame with
- * the hairline inner border, so it reads as an object on black too.
- */
-.ec-persona-cover {
-  position: relative;
-  height: 140px;
-  overflow: hidden;
-  flex-shrink: 0;
-  margin: 0 0 18px;
-  border-radius: var(--dl-r-card);
-  background: var(--dl-paper-2);
-  box-shadow: var(--dl-frame);
-}
-.ec-persona-cover-img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center 42%;
-}
-.ec-persona-cover::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, transparent 45%, var(--dl-scrim) 100%);
-  z-index: 1;
-}
-.ec-persona-cover-overlay {
-  position: absolute;
-  bottom: 14px;
-  left: 16px;
-  right: 16px;
-  z-index: 3;
-}
-.ec-persona-cover-eyebrow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--dl-on-photo);
-  font-family: var(--dl-font-sans);
-  font-size: 13px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-}
-.ec-persona-cover-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: var(--pellier-copper-on-dark);
-}
-
 /* ---- Conversation scroll area ---- */
 .ec-conversation {
   flex: 1;
@@ -264,4 +209,84 @@
   .ec-followup {
     transition-duration: 0.01ms;
   }
+}
+
+/* The pair an answer names: two photographs, the combined price, one action. */
+.ec-pair {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--dl-line);
+  border-radius: var(--dl-r-card);
+  background: var(--dl-paper);
+}
+.ec-pair-photos {
+  position: relative;
+  display: block;
+  flex-shrink: 0;
+  width: 70px;
+  height: 56px;
+}
+.ec-pair-photo {
+  position: absolute;
+  top: 0;
+  width: 48px;
+  height: 56px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--dl-paper-2);
+  box-shadow: 0 0 0 2px var(--dl-paper);
+}
+.ec-pair-photo:first-child { left: 0; }
+.ec-pair-photo:last-child { left: 22px; top: 4px; }
+.ec-pair-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ec-pair-body {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+.ec-pair-total {
+  color: var(--dl-ink);
+  font: 600 16px/1.3 var(--dl-font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.ec-pair-names {
+  overflow: hidden;
+  color: var(--dl-muted);
+  font: 400 13px/1.35 var(--dl-font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ec-pair-add {
+  display: inline-flex;
+  flex-shrink: 0;
+  min-height: 44px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: var(--dl-r-pill);
+  background: var(--dl-ink);
+  color: var(--dl-on-ink);
+  font: 500 15px/1 var(--dl-font-sans);
+  cursor: pointer;
+}
+.ec-pair-add:focus-visible {
+  outline: 2px solid var(--dl-accent);
+  outline-offset: 3px;
+}
+.ec-pair-add:disabled,
+.ec-pair-add[data-added='true'] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--dl-line-strong);
+  color: var(--dl-ink-2);
+  cursor: default;
 }

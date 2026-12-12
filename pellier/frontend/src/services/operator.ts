@@ -192,6 +192,18 @@ export interface LastAttempt {
 }
 
 /**
+ * One terminal attempt in the review's history (`approvals.attempts`), oldest
+ * first. It is a `LastAttempt` plus what the result said: `replay` is true when
+ * the write had already applied under the key, so the call applied nothing, and
+ * `creditId` the credit the result named. Both are null when no result came
+ * back. The desk's record of the Gateway's answers, not proof.
+ */
+export interface AttemptEntry extends LastAttempt {
+  replay: boolean | null
+  creditId: number | null
+}
+
+/**
  * What the tables say about a review whose execution began, and the stored
  * answer. `rail` is read from the first audit row (null when the attempt left
  * none).
@@ -202,6 +214,8 @@ export interface OperatorExecutionState {
   rail: 'gateway-mcp' | 'in-process' | null
   notes: Partial<Record<'policy', string>>
   lastAttempt: LastAttempt | null
+  /** Every terminal attempt, oldest first. Absent or empty for a review recorded before the history existed, or from a server that does not send it. */
+  attempts?: AttemptEntry[]
 }
 
 export type ReviewHumanState = 'confirmation_required' | 'confirmed' | 'declined'

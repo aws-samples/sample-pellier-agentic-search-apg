@@ -19,6 +19,7 @@ import { useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Header, { type NavItem } from '../components/Header'
 import PellierHero from '../components/PellierHero'
+import { AskForm, AskSuggestions } from '../components/AskBar'
 import PellierApproach from '../components/PellierApproach'
 import PellierServiceStrip from '../components/PellierServiceStrip'
 import HomeGrid from '../components/HomeGrid'
@@ -26,6 +27,7 @@ import Footer from '../components/Footer'
 import SearchResults, { StoreFailedNotice } from '../components/SearchResults'
 import { useStoreResults } from '../contexts/StoreResultsContext'
 import { useUI } from '../contexts/UIContext'
+import { useAskBar } from '../hooks/useAskBar'
 import { FirstVisitTour } from '../components/SpotlightTour'
 
 const NAV_ROUTES: Record<NavItem, string> = {
@@ -42,6 +44,7 @@ const NAV_ROUTES: Record<NavItem, string> = {
 export default function PellierPage() {
   const { openModal, setChatSurface } = useUI()
   const navigate = useNavigate()
+  const askBar = useAskBar()
   const resultsView = useStoreResults()?.view
   const showingResults = resultsView?.kind === 'results'
   const resultsQuery = resultsView?.kind === 'results' ? resultsView.query : undefined
@@ -91,7 +94,7 @@ export default function PellierPage() {
       <FirstVisitTour />
 
       <main className="bg-page">
-        <PellierHero compact={showingResults} query={resultsQuery} />
+        {showingResults ? null : <PellierHero />}
 
         {showingResults ? (
           <section
@@ -102,7 +105,7 @@ export default function PellierPage() {
               scrollMarginTop: 'calc(var(--pellier-chrome-height, 64px) + var(--pellier-storefront-nav-height, 56px) + 16px)',
             }}
           >
-            <SearchResults />
+            <SearchResults ask={<PellierHero compact query={resultsQuery} />} />
           </section>
         ) : null}
 
@@ -120,7 +123,10 @@ export default function PellierPage() {
           <StoreFailedNotice />
           {/* Twelve pieces a page, through the whole catalog: page 1 is the
               edit, the later pages the rest, in Aurora's order. */}
-          <HomeGrid />
+          <HomeGrid
+            ask={showingResults ? null : <AskForm bar={askBar} className="pellier-gridhead-ask" />}
+            suggestions={showingResults ? null : <AskSuggestions bar={askBar} />}
+          />
         </section>
 
         {/* The bridge into the labs. Sits after the shopping surfaces so the

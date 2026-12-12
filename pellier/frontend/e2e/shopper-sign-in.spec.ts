@@ -114,7 +114,8 @@ test('choosing a shopper in the panel signs in, switching changes the principal,
   await page.goto('/')
 
   // Docked open on a desktop: "Signed in as", the four customers in lab
-  // order, never staff or the guest edit. The header control steps aside.
+  // order, never staff or the guest edit. The chip in the shared bar stays,
+  // and says what it will do.
   const drawer = page.getByTestId('chat-drawer')
   await expect(drawer).toBeVisible()
   await expect(drawer.getByRole('group', { name: 'Signed in as' }).getByRole('button'))
@@ -124,10 +125,9 @@ test('choosing a shopper in the panel signs in, switching changes the principal,
     'Choosing a shopper signs you in with their demo account. Pellier trusts the signed token, not this choice.',
   )
   await expect(drawer.getByTestId('ask-panel-subtitle')).toHaveText('Pick a customer to start')
-  await expect(page.getByTestId('persona-pill')).toBeHidden()
+  await expect(page.getByTestId('persona-pill')).toHaveAccessibleName('Choose a shopper')
 
-  // Browsing without choosing stays signed out. Closing the panel brings
-  // the header control back.
+  // Browsing without choosing stays signed out; the chip still offers the choice.
   expect(await askAndReadPrincipal(page)).toBe('Not signed in')
   await expect(page.getByTestId('persona-pill')).toBeVisible()
 

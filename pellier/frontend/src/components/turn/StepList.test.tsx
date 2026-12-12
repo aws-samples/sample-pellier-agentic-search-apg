@@ -99,6 +99,44 @@ describe('StepList', () => {
     expect(foldSummary(1)).toBe('How Pellier answered, 1 step')
   })
 
+  describe('the Router finding on the folded turn', () => {
+    it('stays visible on the closed fold with the Builder view on, word for word', async () => {
+      const user = userEvent.setup()
+      render(<StepList steps={[ROUTE, SEARCH]} live={false} builderView folded />)
+      expect(screen.getByTestId('turn-fold-route')).toHaveTextContent('Router')
+      expect(screen.getByTestId('turn-fold-route')).toHaveTextContent('Sent to the Catalog agent: gift')
+      // Open, the step list carries it, so the line is not said twice.
+      await user.click(screen.getByTestId('turn-fold'))
+      expect(screen.queryByTestId('turn-fold-route')).toBeNull()
+      expect(screen.getAllByText('Sent to the Catalog agent: gift')).toHaveLength(1)
+    })
+
+    it('is hidden with the Builder view off', () => {
+      render(<StepList steps={[ROUTE, SEARCH]} live={false} builderView={false} folded />)
+      expect(screen.queryByTestId('turn-fold-route')).toBeNull()
+      expect(document.body.textContent).not.toContain('Sent to the')
+    })
+
+    it('shows the default-route text as the step gave it', () => {
+      const fallback = { ...ROUTE, finding: 'Sent to the Catalog agent (default)' }
+      render(<StepList steps={[fallback]} live={false} builderView folded />)
+      expect(screen.getByTestId('turn-fold-route')).toHaveTextContent('Sent to the Catalog agent (default)')
+    })
+
+    it('shows nothing invented when the turn has no Router finding', () => {
+      render(<StepList steps={[{ ...ROUTE, finding: undefined }, SEARCH]} live={false} builderView folded />)
+      expect(screen.queryByTestId('turn-fold-route')).toBeNull()
+    })
+  })
+
+  it('draws the footer, such as the turn id, only inside the open fold', async () => {
+    const user = userEvent.setup()
+    render(<StepList steps={[ROUTE]} live={false} builderView={false} folded footer={<span data-testid="foot">turn-1</span>} />)
+    expect(screen.queryByTestId('foot')).toBeNull()
+    await user.click(screen.getByTestId('turn-fold'))
+    expect(screen.getByTestId('foot')).toBeInTheDocument()
+  })
+
   it('does not fold failed steps behind a check', async () => {
     // Two failed tool calls in a four-step turn: the folded line says so, with the alert icon.
     const unknownTool: TurnStep = { id: 'step-2', label: 'Checking stock in three warehouses', status: 'failed', finding: 'Unknown tool: check_stock', tags: ['Aurora'] }

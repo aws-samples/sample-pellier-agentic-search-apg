@@ -11,7 +11,7 @@ import {
 import type { TurnStep } from '../components/turn/turnTypes'
 import type { InvestigationAnswer, OperatorReview } from '../services/operator'
 import {
-  ANSWER, ANSWERED_REQUEST, APPROVED_REVIEW, BOOK, DENIED_ON_RELOAD, EXECUTED_REVIEW, NOTHING_WRITTEN,
+  ANSWER, ANSWERED_REQUEST, APPROVED_REVIEW, BOOK, DENIED_ON_RELOAD, EXECUTED_REVIEW, NOTHING_WRITTEN, PAID_AFTER_DENIAL_REVIEW,
   RECEIPT_MISSING_RECORD, RECORDED_AFTER_A_FAILED_ATTEMPT,
   IN_FLIGHT_REVIEW, NO_ANSWER_STORED_REVIEW,
   OPEN_REQUEST, PENDING_REVIEW, PROBE_REVIEW, QUEUE, RECORD, RECORDED_ONCE, UNWRITTEN_REVIEW, STEPS, WRITE_KEY,
@@ -297,7 +297,8 @@ describe('the review record', () => {
     const checks = screen.getByTestId('operator-credit-checks')
     expect(within(checks).getByText('Not evaluated yet')).toBeInTheDocument()
     expect(within(checks).getByText('Nothing written')).toBeInTheDocument()
-    expect(screen.getByTestId('operator-credit-request-path')).toHaveTextContent('Not run yet')
+    // Nothing has run, so there is no request path or key to inspect yet.
+    expect(screen.queryByTestId('operator-review-receipt')).toBeNull()
   })
 
   it('names the recorded approver for every staff reader, with her portrait', async () => {
@@ -376,7 +377,6 @@ describe('the review record', () => {
     expect(screen.getByTestId('operator-credit-recorded')).not.toHaveAttribute('role')
     expect(screen.getByTestId('operator-review-retry')).toHaveTextContent('Replay with the same key')
     expect(screen.getByTestId('operator-review-request-path')).toHaveTextContent('AgentCore Gateway')
-    expect(screen.getByTestId('operator-credit-request-path')).toHaveTextContent('AgentCore Gateway')
     expect(screen.getByTestId('operator-review-receipt')).toHaveTextContent(WRITE_KEY)
   })
 
@@ -405,7 +405,6 @@ describe('the review record', () => {
     // The explanation is read, and announced, before the retry it explains.
     expect(denial.compareDocumentPosition(again) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByTestId('operator-credit-announce')).toContainElement(denial)
-    expect(screen.getByTestId('operator-credit-request-path')).toHaveTextContent('AgentCore Gateway')
   })
 
   it('puts a second Cedar denial in a new line, so the live region announces it', async () => {
@@ -437,7 +436,7 @@ describe('the review record', () => {
     expect(denial).toHaveTextContent('Your approval is saved. AgentCore Policy blocked this attempt before the tool ran.')
     expect(denial).not.toHaveTextContent('No credit was written')
     expect(denial).toHaveTextContent(record?.readable
-      ? 'The recorded rows for this key are shown above.'
+      ? 'The recorded rows for this key are in the decision record.'
       : 'The database record could not be verified.')
     // A credit on record leaves nothing to execute again.
     if (record?.readable) expect(denial).not.toHaveTextContent('Execute again')
@@ -536,7 +535,6 @@ describe('the review record', () => {
     expect(within(checks).queryByText('Not written')).not.toBeInTheDocument()
     expect(screen.queryByTestId('operator-credit-denied')).not.toBeInTheDocument()
     expect(screen.getByTestId('operator-review-request-path')).toHaveTextContent('Not recorded')
-    expect(screen.getByTestId('operator-credit-request-path')).toHaveTextContent('Not recorded')
     expect(screen.getByTestId('operator-review-receipt')).not.toHaveTextContent('no row written')
     expect(screen.queryByTestId('operator-review-last-attempt')).not.toBeInTheDocument()
   })
@@ -569,7 +567,6 @@ describe('the review record', () => {
     // The request's own path, stored with the attempt, though no audit row names one.
     expect(DENIED_ON_RELOAD.execution?.rail).toBeNull()
     expect(screen.getByTestId('operator-review-request-path')).toHaveTextContent('AgentCore Gateway')
-    expect(screen.getByTestId('operator-credit-request-path')).toHaveTextContent('AgentCore Gateway')
     expect(screen.getByTestId('operator-proposed-credit')).not.toHaveTextContent('no row written')
   })
 
@@ -607,6 +604,268 @@ describe('the review record', () => {
   })
 })
 
+describe('the review record, as a decision', () => {
+
+  it('leads with the way back and the customer, then the shopper request the review came from', async () => {
+    api.fetchClientRecord.mockResolvedValue({ ...RECORD, requests: [ANSWERED_REQUEST] })
+    renderAt('/operator/reviews/41', <ReviewRecord />)
+    const crumbs = await screen.findByRole('navigation', { name: 'Breadcrumb' })
+    expect(within(crumbs).getByRole('link', { name: 'Operator' })).toHaveAttribute('href', '/operator')
+    expect(within(crumbs).getByRole('link', { name: 'Reviews' })).toHaveAttribute('href', '/operator/reviews')
+    expect(within(crumbs).getByText('#41')).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Jessica Nakamura')
+    const origin = await screen.findByTestId('operator-review-origin')
+    expect(origin).toHaveTextContent('Shopper request in Ask Pellier')
+    expect(within(origin).getByRole('heading', { level: 2 })).toHaveTextContent(ANSWERED_REQUEST.issue)
+    expect(api.fetchClientRecord).toHaveBeenCalledWith('CUST-JESSICA')
+  })
+
+  it('shows the request turn reference only under Builder view', async () => {
+    api.fetchClientRecord.mockResolvedValue({ ...RECORD, requests: [ANSWERED_REQUEST] })
+    localStorage.setItem('pellier-builder-view', 'on')
+    const { unmount } = renderAt('/operator/reviews/41', <ReviewRecord />)
+    expect(await screen.findByTestId('operator-review-origin-turn')).toHaveTextContent('turn-chat-1')
+    unmount()
+    localStorage.setItem('pellier-builder-view', 'off')
+    renderAt('/operator/reviews/41', <ReviewRecord />)
+    await screen.findByTestId('operator-review-origin')
+    expect(screen.queryByTestId('operator-review-origin-turn')).not.toBeInTheDocument()
+    localStorage.removeItem('pellier-builder-view')
+  })
+
+  it('shows a ticket on file as a ticket on file, never as the cause of the review', async () => {
+    renderAt('/operator/reviews/41', <ReviewRecord />)
+    const tickets = await screen.findByTestId('operator-review-tickets')
+    expect(tickets).toHaveTextContent('One ticket on file, open')
+    expect(tickets).toHaveTextContent('TKT-2026-3015')
+    expect(tickets).toHaveTextContent('Open')
+    // The ticket's own words from its day, quoted, never the desk's present claim.
+    expect(within(tickets).getByTestId('operator-review-ticket-words'))
+      .toHaveTextContent('Opened Sep 26: \u201CTwo items went back, no credit yet\u201D')
+    expect(screen.getByTestId('operator-review-case')).not.toHaveTextContent(/original ticket|source/i)
+    expect(screen.queryByTestId('operator-review-origin')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('operator-review-advisor')).not.toBeInTheDocument()
+  })
+
+  it('counts several tickets and lists the open ones without choosing one', async () => {
+    const other = { ...RECORD.tickets[0], ticketId: 'TKT-2026-9999', subject: 'A late parcel' }
+    const closed = { ...RECORD.tickets[0], ticketId: 'TKT-2026-0001', status: 'closed' as const }
+    api.fetchClientRecord.mockResolvedValue({ ...RECORD, tickets: [RECORD.tickets[0], other, closed] })
+    renderAt('/operator/reviews/41', <ReviewRecord />)
+    const tickets = await screen.findByTestId('operator-review-tickets')
+    expect(tickets).toHaveTextContent('3 tickets on file, 2 open')
+    expect(within(tickets).getAllByRole('listitem')).toHaveLength(2)
+    expect(tickets).not.toHaveTextContent('TKT-2026-0001')
+  })
+
+  it('says no ticket is open and draws no empty list when every ticket is closed', async () => {
+    const closed = { ...RECORD.tickets[0], ticketId: 'TKT-2026-0001', status: 'closed' as const }
+    api.fetchClientRecord.mockResolvedValue({ ...RECORD, tickets: [closed, { ...closed, ticketId: 'TKT-2026-0002' }] })
+    renderAt('/operator/reviews/41', <ReviewRecord />)
+    const tickets = await screen.findByTestId('operator-review-tickets')
+    expect(tickets).toHaveTextContent('2 tickets on file, none open')
+    expect(within(tickets).queryByRole('list')).not.toBeInTheDocument()
+  })
+
+  it('labels the Advisor rationale as the Advisor\'s when the client record cannot be read, and the review still works', async () => {
+    api.fetchClientRecord.mockRejectedValue(new Error('down'))
+    renderAt('/operator/reviews/41', <ReviewRecord />)
+    const advisor = await screen.findByTestId('operator-review-advisor')
+    expect(advisor).toHaveTextContent("The Advisor's rationale")
+    expect(advisor).toHaveTextContent(PENDING_REVIEW.recommendation.rationale || PENDING_REVIEW.issue)
+    expect(screen.getByTestId('operator-review-case')).not.toHaveTextContent('TKT-')
+    expect(screen.getByTestId('operator-review-confirm')).toBeEnabled()
+    expect(screen.getByTestId('operator-review-record')).not.toHaveTextContent(/received/i)
+  })
+
+  it('keeps the denial on the page after the credit is paid, in order, between the checks and the evidence', async () => {
+    api.fetchReview.mockResolvedValue(detail(PAID_AFTER_DENIAL_REVIEW, RECORDED_ONCE))
+    renderAt('/operator/reviews/41', <ReviewRecord />)
+    const history = await screen.findByTestId('operator-attempt-history')
+    const words = within(history).getAllByRole('listitem').map(item => item.querySelector('.op-history-what')?.textContent)
+    expect(words).toEqual([
+      'Approved by Nadia', 'Execute Cedar DENY, nothing written',
+      'Execute again ALLOW, credit #12', 'Replay same key, nothing applied',
+    ])
+    const checks = screen.getByTestId('operator-credit-checks')
+    const evidence = screen.getByTestId('operator-review-receipt')
+    expect(checks.compareDocumentPosition(history) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(history.compareDocumentPosition(evidence) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(history).toHaveTextContent('tool_audit and store_credits stay the proof')
+  })
+
+  it('shows no history before anything was executed', async () => {
+    renderAt('/operator/reviews/41', <ReviewRecord />)
+    await screen.findByTestId('operator-decision-record')
+    expect(screen.queryByTestId('operator-attempt-history')).not.toBeInTheDocument()
+  })
+
+  it('lists each returned item with its photo, maker, order, date and own amount, then reconciles the total', async () => {
+    renderAt('/operator/reviews/41', <ReviewRecord />)
+    const items = await screen.findByTestId('operator-review-items')
+    expect(within(items).getByRole('heading', { level: 2 })).toHaveTextContent('Returned items')
+    const rows = within(items).getAllByRole('listitem')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toHaveTextContent('Waffle Bath Robe, Sage')
+    expect(rows[0]).toHaveTextContent('NestWell')
+    expect(rows[0]).toHaveTextContent('Order #301')
+    expect(rows[0]).toHaveTextContent('Aug 31, 2026')
+    expect(rows[0]).toHaveTextContent('$64.00')
+    expect(rows[1]).toHaveTextContent('Reed Diffuser')
+    expect(rows[1]).toHaveTextContent('$36.00')
+    const total = within(items).getByTestId('operator-review-total')
+    expect(total).toHaveTextContent('Total paid for both items')
+    expect(total).toHaveTextContent('$100.00')
+    expect(within(items).getByTestId('operator-review-reconciled')).toHaveTextContent('Matches the $100.00 proposed credit.')
+    expect(within(items).getByText('Both received')).toBeInTheDocument()
+  })
+
+  it('says so when the items do not add up to the proposed credit, instead of calling it reconciled', async () => {
+    const short = { ...PENDING_REVIEW, amountCents: 12000, amount: '120.00' }
+    api.fetchReview.mockResolvedValue(detail(short))
+    renderAt('/operator/reviews/41', <ReviewRecord />)
+    const note = await screen.findByTestId('operator-review-reconciled')
+    expect(note).toHaveTextContent('The proposed credit is $20.00 more than the $100.00 paid.')
+    expect(note).not.toHaveTextContent(/matches/i)
+  })
+
+  it('claims no return state the client record does not hold', async () => {
+    api.fetchClientRecord.mockResolvedValue({ ...RECORD, orders: RECORD.orders.map(o => ({ ...o, returnStatus: null })) })
+    renderAt('/operator/reviews/41', <ReviewRecord />)
+    const items = await screen.findByTestId('operator-review-items')
+    await waitFor(() => expect(api.fetchClientRecord).toHaveBeenCalled())
+    expect(items).not.toHaveTextContent(/received/i)
+  })
+
+  it('keeps how the proposal was made behind a disclosure with the stored facts', async () => {
+    renderAt('/operator/reviews/41', <ReviewRecord />)
+    const how = await screen.findByTestId('operator-review-proposal')
+    expect(how.tagName).toBe('DETAILS')
+    expect(how).not.toHaveAttribute('open')
+    expect(how.querySelector('summary')).toHaveTextContent('How the proposal was made')
+    expect(screen.getByTestId('operator-review-requester')).toHaveTextContent('the Advisor, on the desk')
+    expect(how).toHaveTextContent(PENDING_REVIEW.reason)
+    expect(how).toHaveTextContent('turn-investigation-1')
+  })
+
+  it('opens that disclosure for the policy check probe, whose origin must be read', async () => {
+    api.fetchReview.mockResolvedValue({ ...detail(PROBE_REVIEW, NOTHING_WRITTEN), orders: [] })
+    renderAt('/operator/reviews/57', <ReviewRecord />)
+    expect(await screen.findByTestId('operator-review-proposal')).toHaveAttribute('open')
+    expect(screen.getByTestId('operator-review-items')).toHaveTextContent('covers no order')
+  })
+
+  it('states the decision in the panel and keeps the three checks apart in the record', async () => {
+    renderAt('/operator/reviews/41', <ReviewRecord />)
+    const card = await screen.findByTestId('operator-proposed-credit')
+    expect(within(card).getByText('Proposed store credit')).toBeInTheDocument()
+    expect(within(card).getByTestId('operator-credit-title')).toHaveTextContent('Waiting for approval')
+    const record = within(card).getByTestId('operator-decision-record')
+    expect(within(record).getByRole('heading', { level: 2 })).toHaveTextContent('Decision record')
+    const rows = within(record).getByTestId('operator-credit-checks').querySelectorAll('li')
+    expect([...rows].map(row => row.querySelector('.op-check-label')?.textContent)).toEqual(['Human review', 'Cedar policy', 'Aurora'])
+    expect(rows[0]).toHaveTextContent('Waiting for Nadia')
+    expect(rows[1]).toHaveTextContent('Not evaluated yet')
+    expect(rows[2]).toHaveTextContent('Nothing written')
+    // Before any attempt there is no evidence to inspect and no execute action.
+    expect(within(card).queryByTestId('operator-review-receipt')).toBeNull()
+    expect(within(card).queryByTestId('operator-review-execute')).toBeNull()
+    expect(card).not.toHaveTextContent(/balance/i)
+  })
+
+  it('orders the panel as the state, then the action, then the record', async () => {
+    api.fetchReview.mockResolvedValue(detail(DENIED_ON_RELOAD, NOTHING_WRITTEN))
+    renderAt('/operator/reviews/41', <ReviewRecord />)
+    const denial = await screen.findByTestId('operator-credit-denied')
+    const again = screen.getByTestId('operator-review-execute')
+    const record = screen.getByTestId('operator-decision-record')
+    expect(denial.compareDocumentPosition(again) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(again.compareDocumentPosition(record) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByTestId('operator-credit-title')).toHaveTextContent('Credit denied')
+    expect(screen.queryByTestId('operator-credit-id')).toBeNull()
+  })
+
+  it('shows the credit id in the record and opens the evidence only on request', async () => {
+    api.fetchReview.mockResolvedValue(detail(EXECUTED_REVIEW, RECORDED_ONCE))
+    renderAt('/operator/reviews/41', <ReviewRecord />)
+    expect(await screen.findByTestId('operator-credit-id')).toHaveTextContent('Credit #12')
+    const details = screen.getByTestId('operator-review-receipt-details')
+    expect(details).not.toHaveAttribute('open')
+    expect(details.querySelector('summary')).toHaveTextContent('Inspect the evidence')
+    expect(screen.getByTestId('operator-review-row-ids')).toHaveTextContent('store_credits #12; tool_audit #4051 applied')
+  })
+
+  it('calls a replay the same key with no new rows, only in the session that saw it', async () => {
+    api.fetchReview.mockResolvedValue(detail(EXECUTED_REVIEW, RECORDED_ONCE))
+    api.executeReview.mockResolvedValueOnce({
+      reviewId: 41, rail: 'gateway-mcp', executionTurnId: 'turn-execution-2', idempotencyKey: WRITE_KEY,
+      actorPrincipal: 'sub-nadia', assurance: EXECUTED_REVIEW.assurance,
+      notes: {}, tool: 'give_store_credit', result: { status: 'success', credit_id: 12, idempotent_replay: true }, record: RECORDED_ONCE,
+    })
+    const { unmount } = renderAt('/operator/reviews/41', <ReviewRecord />)
+    expect(await screen.findByTestId('operator-credit-title')).toHaveTextContent('Credit issued')
+    expect(screen.getByTestId('operator-review-receipt-details').querySelector('summary')).toHaveTextContent('Inspect the evidence')
+    fireEvent.click(screen.getByTestId('operator-review-retry'))
+    await screen.findByTestId('operator-credit-replayed')
+    expect(screen.getByTestId('operator-credit-title')).toHaveTextContent('Paid once')
+    expect(screen.getByTestId('operator-review-receipt-details').querySelector('summary')).toHaveTextContent('Same key, no new rows')
+    unmount()
+    renderAt('/operator/reviews/41', <ReviewRecord />)
+    expect(await screen.findByTestId('operator-credit-title')).toHaveTextContent('Credit issued')
+    expect(screen.queryByTestId('operator-credit-replayed')).toBeNull()
+  })
+
+  describe('on a phone', () => {
+    const matchMedia = window.matchMedia
+    beforeEach(() => {
+      window.matchMedia = ((query: string) => ({
+        matches: query.includes('max-width: 760px'), media: query, onchange: null,
+        addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn(),
+      })) as unknown as typeof window.matchMedia
+    })
+    afterEach(() => { window.matchMedia = matchMedia })
+
+    it('folds the items into one line before the decision and keeps each name in the page once', async () => {
+      renderAt('/operator/reviews/41', <ReviewRecord />)
+      const items = await screen.findByTestId('operator-review-items')
+      expect(items).toHaveAttribute('data-layout', 'compact')
+      const fold = items.querySelector('details')!
+      expect(fold).not.toHaveAttribute('open')
+      expect(fold.querySelector('summary')).toHaveTextContent('Waffle Bath Robe, Sage $64.00 + Reed Diffuser $36.00')
+      expect(fold).toHaveTextContent('Total paid for both items')
+      expect(screen.getAllByText('Reed Diffuser')).toHaveLength(1)
+      const card = screen.getByTestId('operator-proposed-credit')
+      expect(items.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+
+    it('puts how the proposal was made after the decision, not before it', async () => {
+      renderAt('/operator/reviews/41', <ReviewRecord />)
+      const how = await screen.findByTestId('operator-review-proposal')
+      const card = screen.getByTestId('operator-proposed-credit')
+      expect(card.compareDocumentPosition(how) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+  })
+
+  it('keeps the reviews list on the page, after the decision, so a refresh still has somewhere to land', async () => {
+    const { container } = render(
+      <MemoryRouter initialEntries={['/operator/reviews/41']}>
+        <Routes>
+          <Route path="/operator" element={<OperatorFrame />}>
+            <Route path="reviews/:reviewId" element={<ReviewRecord />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    )
+    await screen.findByTestId('operator-review-record')
+    const desk = container.querySelector('.op-desk')
+    expect(desk).toHaveAttribute('data-section', 'reviews')
+    expect(desk).toHaveAttribute('data-view', 'record')
+    const record = screen.getByTestId('operator-review-record')
+    const rail = document.getElementById('op-rail')!
+    expect(record.compareDocumentPosition(rail) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+})
+
 describe('after a decision', () => {
   it('moves keyboard focus to the next action when Approve goes away', async () => {
     api.fetchReview.mockResolvedValueOnce(detail(PENDING_REVIEW)).mockResolvedValue(detail(APPROVED_REVIEW))
@@ -618,7 +877,7 @@ describe('after a decision', () => {
     await waitFor(() => expect(execute).toHaveFocus())
   })
 
-  it('pulls focus to the card once after a decision, not on every later refresh', () => {
+  it('places focus after a decision and again after its reread, not on every later refresh', () => {
     const controller = (busy: 'approving' | null, review = APPROVED_REVIEW) => ({
       detail: detail(review), error: null, busy, execution: null, attempts: 0, decisionError: null,
       decisionErrorMissing: [], approve: vi.fn(), decline: vi.fn(), execute: vi.fn(), reload: vi.fn(),
@@ -628,7 +887,12 @@ describe('after a decision', () => {
     const execute = screen.getByTestId('operator-review-execute')
     expect(execute).toHaveFocus()
 
+    // The reread that follows the call can replace the focused button; focus is placed once more.
     execute.blur()
+    rerender(<MemoryRouter><ProposedCreditCard controller={controller(null)} /></MemoryRouter>)
+    expect(screen.getByTestId('operator-review-execute')).toHaveFocus()
+
+    screen.getByTestId('operator-review-execute').blur()
     rerender(<MemoryRouter><ProposedCreditCard controller={controller(null)} /></MemoryRouter>)
     expect(document.body).toHaveFocus()
   })
@@ -877,7 +1141,7 @@ describe('the execution actions and their outcomes', () => {
     await waitFor(() => expect(screen.getByTestId('operator-review-execute')).toHaveTextContent(/^Execute again$/))
   })
 
-  it('shows a replay as a visible success under the checks that names the original credit', async () => {
+  it('shows a replay as a visible success in the panel, above its action and the record, that names the original credit', async () => {
     api.fetchReview.mockResolvedValue(detail(EXECUTED_REVIEW, RECORDED_ONCE))
     api.executeReview.mockResolvedValueOnce({
       reviewId: 41, rail: 'gateway-mcp', executionTurnId: 'turn-execution-2', idempotencyKey: WRITE_KEY,
@@ -894,7 +1158,7 @@ describe('the execution actions and their outcomes', () => {
     expect(replayed).not.toHaveAttribute('role')
     expect(replayed.closest('[role="status"]')).toBe(screen.getByTestId('operator-credit-announce'))
     const checks = screen.getByTestId('operator-credit-checks')
-    expect(checks.compareDocumentPosition(replayed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(replayed.compareDocumentPosition(checks) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(replayed.compareDocumentPosition(screen.getByTestId('operator-review-retry')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.queryByTestId('operator-credit-recorded')).not.toBeInTheDocument()
     expect(replayed).toHaveTextContent('Still 1 store_credits row and 1 tool_audit row for this key.')

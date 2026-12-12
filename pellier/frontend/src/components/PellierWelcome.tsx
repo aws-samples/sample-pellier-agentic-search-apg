@@ -155,7 +155,7 @@ export default function PellierWelcome({ onSend, persona, disabled = false }: Pe
           {error
             ? error
             : catalog.length
-              ? `${catalog.length} pieces in your current edit. Tell me what you have in mind.`
+              ? 'Your edit is ready. Tell me what you have in mind.'
               : loading ? 'Opening your edit and a few ideas to get started…' : 'Tell me what you have in mind. We can find a place to start.'}
         </p>
         {error ? <button type="button" className="pellier-retry" onClick={() => setRevision(value => value + 1)}>Try again</button> : null}

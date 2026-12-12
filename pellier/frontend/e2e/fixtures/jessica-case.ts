@@ -99,7 +99,28 @@ export const EXECUTED_REVIEW = {
       policyDigest: null, detail: null,
       label: 'The Gateway answered: allowed',
     },
+    attempts: [] as Array<Record<string, unknown>>,
   },
+}
+
+/**
+ * One entry of `approvals.attempts` as the serializer sends it: the attempt's
+ * own fields plus `replay` and `creditId` from the result the desk held.
+ */
+export function attemptEntry(
+  outcome: 'denied' | 'allowed', at: string, extra: { replay?: boolean; creditId?: number | null } = {},
+) {
+  return {
+    outcome, at, idempotencyKey: WRITE_KEY, rail: 'gateway-mcp', policy: outcome === 'denied' ? 'DENY' : 'ALLOW',
+    engineMode: 'ENFORCE', matchingForbids: ['credit_limit_forbid'], policyEngineId: 'engine-1', policyDigest: null,
+    detail: outcome === 'denied' ? 'Tool call not allowed' : null,
+    label: `The Gateway answered: ${outcome}`, replay: extra.replay ?? false, creditId: extra.creditId ?? null,
+  }
+}
+
+/** A review with its attempt history set, leaving its other execution fields alone. */
+export function withAttempts(review: { execution: Record<string, unknown> | null }, attempts: Array<Record<string, unknown>>) {
+  return { ...review, execution: { ...review.execution, attempts } }
 }
 
 export const RECORDED_ONCE = {
@@ -111,7 +132,8 @@ export function detail(review: Record<string, unknown>, record: Record<string, u
   return {
     review,
     client: { customerId: 'CUST-JESSICA', name: 'Jessica Nakamura', slug: 'jessica', personaId: 'jessica' },
-    orders: ORDERS.slice(0, 2),
+    // The API's hydrated order carries no return state or credit link; the client record does.
+    orders: ORDERS.slice(0, 2).map(({ returnStatus: _status, returned: _returned, creditId: _credit, ...order }) => order),
     record,
   }
 }

@@ -293,6 +293,16 @@
 .tn-summary[data-status='failed'] svg:first-child {
   color: var(--dl-muted);
 }
+.tn-fold-route {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--dl-ink-2);
+  font: 400 15px/1.45 var(--dl-font-sans);
+}
+.tn-fold-footer { margin-top: 2px; }
 .tn-chev {
   transition: transform 200ms ease;
 }
@@ -692,3 +702,14 @@
     transition: none;
   }
 }
+
+/* ---- Projector legibility ----
+   The steps' findings and the turn's evidence rows are read from a distance:
+   15px at least, and ink-2 rather than the muted grey. */
+.tn-finding,
+.tn-principal-text,
+.tn-turn-id,
+.tn-fold-route,
+.tn-turn { font-size: 15px; }
+.tn-finding { color: var(--dl-ink-2); }
+.tn-summary { font-size: 15px; color: var(--dl-ink-2); }

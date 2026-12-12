@@ -246,4 +246,5 @@ jobs:
           e2e/two-sessions.spec.ts
           e2e/live-turn-trace.spec.ts
           e2e/operator-execution-states.spec.ts
+          e2e/operator-review-accessibility.spec.ts
           e2e/theme-surfaces.spec.ts

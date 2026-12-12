@@ -53,7 +53,7 @@ const PendingCount: React.FC = () => {
  * decision. Tab already walks them in that order; these links jump a reader
  * past the fifteen clients to the part they came for. Hidden until focused.
  */
-const SkipLinks: React.FC<{ section: 'clients' | 'reviews'; hasRecord: boolean }> = ({ section, hasRecord }) => {
+const SkipLinks: React.FC<{ section: 'clients' | 'reviews'; hasRecord: boolean; railLast: boolean }> = ({ section, hasRecord, railLast }) => {
   const go = (event: React.MouseEvent<HTMLAnchorElement>, id: string) => {
     const target = document.getElementById(id)
     if (!target) return
@@ -61,11 +61,13 @@ const SkipLinks: React.FC<{ section: 'clients' | 'reviews'; hasRecord: boolean }
     target.focus()
     target.scrollIntoView({ block: 'start' })
   }
-  const links = [
-    { id: 'op-rail', label: section === 'reviews' ? 'Skip to the reviews' : 'Skip to the clients' },
+  const rail = { id: 'op-rail', label: section === 'reviews' ? 'Skip to the reviews' : 'Skip to the clients' }
+  const record = [
     { id: 'main-content', label: 'Skip to the record' },
     ...(hasRecord ? [{ id: 'op-aside', label: section === 'reviews' ? 'Skip to the decision' : 'Skip to the investigation' }] : []),
   ]
+  // The links follow the page's tab order: a review puts its list after the decision.
+  const links = railLast ? [...record, rail] : [rail, ...record]
   return (
     <nav className="op-skip" aria-label="Move around the desk">
       {links.map(link => (
@@ -105,6 +107,8 @@ const OperatorDesk: React.FC = () => {
   const { pathname } = useLocation()
   const reviews = pathname.startsWith('/operator/reviews')
   const hasRecord = /^\/operator\/(clients|reviews)\/[^/]+/.test(pathname)
+  // An open review leads: its list follows the decision instead of crowding it.
+  const railLast = reviews && hasRecord
   const queue = useQueueResource()
   const clients = useClientBookResource()
 
@@ -114,11 +118,17 @@ const OperatorDesk: React.FC = () => {
     return () => { document.title = previous }
   }, [pathname])
 
+  const rail = (
+    <aside className="op-rail" id="op-rail" tabIndex={-1} aria-label={reviews ? 'Reviews' : 'Clients'}>
+      {reviews ? <ReviewList /> : <ClientList />}
+    </aside>
+  )
+
   return (
     <ClientBookContext.Provider value={clients}>
       <ReviewQueueContext.Provider value={queue}>
           <div className="operator-root" data-testid="operator-root">
-            <SkipLinks section={reviews ? 'reviews' : 'clients'} hasRecord={hasRecord} />
+            <SkipLinks section={reviews ? 'reviews' : 'clients'} hasRecord={hasRecord} railLast={railLast} />
             <div className="op-bar">
               <nav className="op-bar-sections" aria-label="Operator sections">
                 <NavLink to="/operator" end={false} className={({ isActive }) => `op-bar-link${isActive && !reviews ? ' op-bar-link-active' : ''}`} aria-current={!reviews ? 'page' : undefined}>
@@ -131,13 +141,12 @@ const OperatorDesk: React.FC = () => {
               </nav>
               <StaffIdentity />
             </div>
-            <div className="op-desk" data-section={reviews ? 'reviews' : 'clients'} data-view={hasRecord ? 'record' : 'index'}>
-              <aside className="op-rail" id="op-rail" tabIndex={-1} aria-label={reviews ? 'Reviews' : 'Clients'}>
-                {reviews ? <ReviewList /> : <ClientList />}
-              </aside>
+            <div className="op-desk" data-section={reviews ? 'reviews' : 'clients'} data-view={hasRecord ? 'record' : 'index'} data-rail={railLast ? 'after' : 'before'}>
+              {railLast ? null : rail}
               <main className="op-main" id="main-content" tabIndex={-1}>
                 <Outlet />
               </main>
+              {railLast ? rail : null}
             </div>
           </div>
       </ReviewQueueContext.Provider>

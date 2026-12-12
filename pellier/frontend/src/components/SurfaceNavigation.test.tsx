@@ -1,9 +1,30 @@
+import { readFileSync } from 'node:fs'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { UIProvider } from '../contexts/UIContext'
 import SurfaceNavigation from './SurfaceNavigation'
 import { BUILDER_VIEW_KEY, SkillModeToggle, useBuilderView } from './turn'
+
+const cart = vi.hoisted(() => ({ items: [] as Array<{ productId: number; quantity: number }>, setCartOpen: vi.fn() }))
+const auth = vi.hoisted(() => ({ username: '', persona: null as null | { id: string; display_name: string; avatar_initial: string; avatar_color: string } }))
+vi.mock('../contexts/CartContext', () => ({ useOptionalCart: () => cart }))
+vi.mock('../contexts/PersonaContext', () => ({ usePersona: () => ({ persona: auth.persona }) }))
+vi.mock('../contexts/AuthContext', () => ({
+  useOptionalAuth: () => (auth.username
+    ? { isAuthenticated: true, user: { username: auth.username }, refresh: vi.fn() }
+    : null),
+}))
+vi.mock('./PersonaModal', () => ({
+  default: ({ open }: { open: boolean }) => (open ? <div role="dialog" aria-label="Choose a shopper dialog" /> : null),
+}))
+
+afterEach(() => {
+  cart.items = []
+  auth.username = ''
+  auth.persona = null
+  cart.setCartOpen.mockClear()
+})
 
 function Probe() {
   const location = useLocation()
@@ -116,7 +137,7 @@ describe('the header landmark and accessible names', () => {
 describe('the header on a phone', () => {
   function phone(matches: boolean) {
     vi.spyOn(window, 'matchMedia').mockImplementation(query => ({
-      matches: matches && query.includes('max-width: 560px'),
+      matches: matches && query.includes('max-width: 780px'),
       media: query,
       onchange: null,
       addListener: vi.fn(),
@@ -204,5 +225,99 @@ describe('the header on a phone', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Operator' }))
     expect(screen.getByTestId('location')).toHaveTextContent('/operator/reviews')
     expect(screen.getByRole('button', { name: 'Open menu' })).toBeInTheDocument()
+  })
+})
+
+describe('the bag and the shopper chip', () => {
+  const at = (address: string) => render(<UIProvider><MemoryRouter initialEntries={[address]}>
+    <SurfaceNavigation />
+  </MemoryRouter></UIProvider>)
+
+  it.each(['/', '/product/17', '/about', '/storyboard'])('sit on the Storefront route %s', (address) => {
+    at(address)
+    expect(screen.getByRole('button', { name: 'Bag' })).toBeInTheDocument()
+    expect(screen.getByTestId('persona-pill')).toBeInTheDocument()
+  })
+
+  it.each(['/operator', '/operator/reviews/42', '/signin', '/signin?workspace=operator'])(
+    'are absent on %s',
+    (address) => {
+      at(address)
+      expect(screen.queryByRole('button', { name: 'Bag' })).toBeNull()
+      expect(screen.queryByTestId('persona-pill')).toBeNull()
+    },
+  )
+
+  it('puts the bag left of Ask Pellier and the chip right of it', () => {
+    at('/')
+    const bag = screen.getByRole('button', { name: 'Bag' })
+    const ask = screen.getByTestId('header-ask-pellier')
+    const chip = screen.getByTestId('persona-pill')
+    expect(bag.compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(ask.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('shows the live bag count, and opens the bag', () => {
+    cart.items = [{ productId: 1, quantity: 2 }, { productId: 2, quantity: 1 }]
+    at('/')
+    expect(screen.getAllByTestId('bag-count')).toHaveLength(1)
+    expect(screen.getByTestId('bag-count')).toHaveTextContent('3')
+    fireEvent.click(screen.getByRole('button', { name: 'Bag' }))
+    expect(cart.setCartOpen).toHaveBeenCalledWith(true)
+  })
+
+  it('updates the count when the bag changes', () => {
+    const view = at('/')
+    expect(screen.queryByTestId('bag-count')).toBeNull()
+    cart.items = [{ productId: 1, quantity: 1 }]
+    view.rerender(<UIProvider><MemoryRouter initialEntries={['/']}><SurfaceNavigation /></MemoryRouter></UIProvider>)
+    expect(screen.getByTestId('bag-count')).toHaveTextContent('1')
+  })
+
+  it('invites a signed-out visitor to choose a shopper, and opens the chooser', () => {
+    at('/')
+    const chip = screen.getByTestId('persona-pill')
+    expect(chip).toHaveAccessibleName('Choose a shopper')
+    expect(chip).toHaveTextContent('Choose a shopper')
+    fireEvent.click(chip)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('names the signed-in shopper session, and says so in its accessible name', () => {
+    auth.username = 'anna'
+    auth.persona = { id: 'anna', display_name: 'Anna Lindqvist', avatar_initial: 'A', avatar_color: '#5a3528' }
+    at('/')
+    const chip = screen.getByTestId('persona-pill')
+    expect(chip).toHaveAccessibleName('Signed in as Anna Lindqvist')
+    expect(chip).toHaveTextContent('Anna Lindqvist')
+    fireEvent.click(chip)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('names the session, not an edit left from another shopper', () => {
+    auth.username = 'theo'
+    auth.persona = { id: 'anna', display_name: 'Anna Lindqvist', avatar_initial: 'A', avatar_color: '#5a3528' }
+    at('/')
+    expect(screen.getByTestId('persona-pill')).toHaveAccessibleName('Signed in as Theo')
+  })
+
+  it('never names a staff session', () => {
+    auth.username = 'nadia'
+    at('/')
+    expect(screen.getByTestId('persona-pill')).toHaveAccessibleName('Choose a shopper')
+  })
+})
+
+describe('the phone breakpoint', () => {
+  // The bar's own switches need about 780px in one row: at 600px they ran 107px past the
+  // edge and at 768px 2px past it, so the bar folds to its menu at 780px and below.
+  it('folds the bar before its switches overflow, in the script and the stylesheet alike', () => {
+    const script = readFileSync('src/components/SurfaceNavigation.tsx', 'utf8')
+    const css = readFileSync('src/styles/surface-navigation.css', 'utf8')
+    const header = readFileSync('src/components/Header.tsx', 'utf8')
+    expect(script).toContain("const PHONE_MEDIA = '(max-width: 780px)'")
+    expect(css).toContain('@media (max-width: 780px) {\n  .pellier-surface-bar { gap: 8px; }')
+    expect(css).toContain('@media (min-width: 781px) {')
+    expect(header).toContain("window.matchMedia('(max-width: 780px)')")
   })
 })

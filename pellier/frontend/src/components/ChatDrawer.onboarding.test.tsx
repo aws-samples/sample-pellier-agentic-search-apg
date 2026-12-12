@@ -23,6 +23,7 @@ vi.mock('../contexts/PersonaContext', () => ({
 vi.mock('../contexts/AuthContext', () => ({ useOptionalAuth: () => null }))
 vi.mock('../contexts/LayoutContext', () => ({ useLayout: () => ({ guardrailsEnabled: true }) }))
 vi.mock('../contexts/CartContext', () => ({
+  useOptionalCart: () => ({ items: [], setCartOpen: vi.fn() }),
   useCart: () => ({ items: [], addToCart: vi.fn(), setCartOpen: vi.fn(), cartOpen }),
 }))
 vi.mock('../hooks/useAgentChat', () => ({

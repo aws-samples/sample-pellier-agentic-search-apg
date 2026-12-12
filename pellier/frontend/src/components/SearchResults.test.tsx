@@ -46,9 +46,9 @@ vi.mock('../contexts/AuthContext', () => ({
 }))
 vi.mock('../contexts/LayoutContext', () => ({ useLayout: () => ({ guardrailsEnabled: false }) }))
 vi.mock('../contexts/CartContext', () => ({
-  useCart: () => ({ items: [], addToCart: vi.fn(), setCartOpen: vi.fn(), cartOpen: false }),
+  useOptionalCart: () => undefined,
+  useCart: () => ({ items: [], addToCart: vi.fn(), addAllToCart: vi.fn(), setCartOpen: vi.fn(), cartOpen: false }),
 }))
-vi.mock('./Header', () => ({ default: () => null }))
 vi.mock('./Footer', () => ({ default: () => null }))
 vi.mock('./PellierApproach', () => ({ default: () => null }))
 vi.mock('./PellierServiceStrip', () => ({ default: () => null }))
@@ -171,7 +171,7 @@ async function askInTheDock(question: string) {
 
 function gridNames(): string[] {
   const grid = screen.getByTestId('results-grid')
-  return within(grid).getAllByRole('heading', { level: 3 }).map(heading => heading.textContent ?? '')
+  return Array.from(grid.querySelectorAll('.pellier-card-name')).map(heading => heading.textContent ?? '')
 }
 
 /** The names of the cards tagged "Pellier's pick", in grid order. */
@@ -224,7 +224,8 @@ describe('the results view', () => {
     // The grid gives way only once the Router sends the turn to the Catalog agent.
     expect(screen.queryByTestId('results-view')).toBeNull()
     await emit(ROUTE_CATALOG)
-    expect(screen.getByTestId('results-title')).toHaveTextContent(`Results for “${ANNA_QUESTION}”`)
+    expect(screen.getByTestId('results-title')).toHaveTextContent('Pieces that fit')
+    expect(screen.getByTestId('results-query')).toHaveTextContent(`“${ANNA_QUESTION}”`)
     expect(screen.getByTestId('results-skeleton')).toBeInTheDocument()
     expect(screen.getByTestId('pellier-hero')).toHaveAttribute('data-compact', 'true')
 
@@ -279,11 +280,10 @@ describe('the results view', () => {
   it('keeps the question in the folded home bar, from the bar or the dock', async () => {
     render(<Storefront />)
     await askFromTheHomeBar(ANNA_QUESTION)
-    const bar = screen.getByTestId('pellier-hero-search')
     await emit(ROUTE_CATALOG, SEARCH_RUNNING, searchDone(['36']))
-    expect(bar).toHaveValue(ANNA_QUESTION)
+    expect(screen.getByTestId('pellier-hero-search')).toHaveValue(ANNA_QUESTION)
     await finish()
-    expect(bar).toHaveValue(ANNA_QUESTION)
+    expect(screen.getByTestId('pellier-hero-search')).toHaveValue(ANNA_QUESTION)
 
     await askInTheDock('Something in linen for the trip')
     await emit(ROUTE_CATALOG, SEARCH_RUNNING)
@@ -303,7 +303,7 @@ describe('the results view', () => {
     await emit(searchDone(['12']))
     await finish()
     await waitFor(() => expect(gridNames()).toEqual(['Hadley Linen Shirt']))
-    expect(screen.getByTestId('results-title')).toHaveTextContent('Something in linen for the trip')
+    expect(screen.getByTestId('results-query')).toHaveTextContent('Something in linen for the trip')
 
     await askInTheDock('Where is my order?')
     await emit(ROUTE_SUPPORT, {
@@ -314,7 +314,7 @@ describe('the results view', () => {
     expect(screen.queryByTestId('results-skeleton')).toBeNull()
     await finish()
     expect(gridNames()).toEqual(['Hadley Linen Shirt'])
-    expect(screen.getByTestId('results-title')).toHaveTextContent('Something in linen for the trip')
+    expect(screen.getByTestId('results-query')).toHaveTextContent('Something in linen for the trip')
   })
 
   it('keeps the grid, with no skeleton, for a stock question from the store', async () => {
@@ -469,7 +469,7 @@ describe('the results view', () => {
     expect(within(screen.getByTestId('results-view')).getByTestId('ranking-panel')).toHaveTextContent('Ceramic Tumblers')
   })
 
-  it('shows How it ranked above the grid with Builder view on, and one line in the dock', async () => {
+  it('shows How it ranked under the leading pieces with Builder view on, and one line in the dock', async () => {
     render(<Storefront />)
     await askFromTheHomeBar(ANNA_QUESTION)
     await emit(ROUTE_CATALOG, SEARCH_RUNNING, searchDone(['36', '22']))
@@ -480,9 +480,11 @@ describe('the results view', () => {
     act(() => writeBuilderView(true))
     const panel = await screen.findByTestId('ranking-panel')
     const grid = screen.getByTestId('results-grid')
-    expect(panel.compareDocumentPosition(grid) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // The strip sits under the leading pieces.
+    const firstCard = grid.querySelector('.pellier-card') as HTMLElement
+    expect(firstCard.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByTestId('results-view')).toContainElement(panel)
-    expect(panel).toHaveTextContent('Kept 64 of 100')
+    expect(panel).toHaveTextContent('Compare all 1')
     // The dock carries the one-line summary, never a second table.
     const dock = screen.getByTestId('chat-drawer')
     // The steps fold once the answer has settled; open them if they have.
@@ -526,11 +528,13 @@ describe('the results view', () => {
     expect(screen.getByTestId('results-count')).toHaveTextContent(/^5 pieces$/)
     // One bounded read for exactly the grid's ids: never a search of its own.
     expect(idReads.at(-1)).toBe('14,97,96,95,12')
-    // The page and the answer read as one: the dock's cards are the grid's first.
-    await waitFor(() => expect(dockCardNames()).toEqual(picks), { timeout: 4000 })
+    // The page holds the pieces, so the dock repeats none of them and offers the pair instead.
+    const pairCard = await screen.findByTestId('pair-card', {}, { timeout: 4000 })
+    expect(pairCard).toHaveTextContent('$80 together')
+    expect(dockCardNames()).toEqual([])
   })
 
-  it('tags all four pieces an answer names, in its order, and the dock shows the same four', async () => {
+  it('tags all four pieces an answer names, in its order, and the dock repeats none of them', async () => {
     CATALOG.set(96, card(96, 'Everyday Backpack'))
     CATALOG.set(95, card(95, 'Canvas Crossbody Bag'))
     CATALOG.set(97, card(97, 'Travel Bottles, Set of 4'))
@@ -552,27 +556,28 @@ describe('the results view', () => {
     await waitFor(() => expect(pickNames()).toEqual(picks))
     expect(gridNames()).toEqual([...picks, 'Everyday Backpack', 'Hadley Linen Shirt'])
     expect(within(screen.getByTestId('results-grid')).getAllByText("Pellier's pick")).toHaveLength(4)
-    await waitFor(() => expect(dockCardNames()).toEqual(picks), { timeout: 4000 })
+    await screen.findByTestId('pair-card', {}, { timeout: 4000 })
+    expect(dockCardNames()).toEqual([])
   })
 
-  it('shows the first twelve pieces, then all of them on request', async () => {
-    const ids = Array.from({ length: 14 }, (_, index) => String(200 + index))
+  it('shows the first fifteen pieces, then all of them on request', async () => {
+    const ids = Array.from({ length: 17 }, (_, index) => String(200 + index))
     for (const id of ids) CATALOG.set(Number(id), card(Number(id), `Piece ${id}`))
     render(<Storefront />)
     await askFromTheHomeBar('Everything in linen')
     await emit(ROUTE_CATALOG, SEARCH_RUNNING, searchDone(ids))
     await finish()
-    await waitFor(() => expect(gridNames()).toHaveLength(12))
-    expect(gridNames()).toEqual(ids.slice(0, 12).map(id => `Piece ${id}`))
-    expect(screen.getByTestId('results-count')).toHaveTextContent(/^14 pieces$/)
+    await waitFor(() => expect(gridNames()).toHaveLength(15))
+    expect(gridNames()).toEqual(ids.slice(0, 15).map(id => `Piece ${id}`))
+    expect(screen.getByTestId('results-count')).toHaveTextContent(/^17 pieces$/)
     const more = screen.getByTestId('results-show-all')
-    expect(more).toHaveTextContent('Show all 14 pieces')
+    expect(more).toHaveTextContent('Show all 17 pieces')
 
     fireEvent.click(more)
     expect(gridNames()).toEqual(ids.map(id => `Piece ${id}`))
     expect(screen.queryByTestId('results-show-all')).toBeNull()
     // The first piece it added takes the focus.
-    expect(document.activeElement).toHaveTextContent('Piece 212')
+    expect(document.activeElement).toHaveTextContent('Piece 215')
   })
 
   it('has no Show all control when the result fits in twelve', async () => {
@@ -626,15 +631,18 @@ describe('the results view', () => {
     ])
     expect(calls[0]).toHaveAttribute('aria-pressed', 'true')
     const panel = within(view).getByTestId('ranking-panel')
-    expect(panel).toHaveTextContent('Kept 64 of 100')
     expect(panel).toHaveTextContent('Ceramic Tumblers')
+    fireEvent.click(within(view).getByTestId('ranking-compare-open'))
+    expect(within(view).getByTestId('ranking-fit')).toHaveTextContent('64 of 100 kept')
+    fireEvent.click(within(view).getByTestId('ranking-back'))
 
-    fireEvent.click(calls[1])
-    expect(calls[1]).toHaveAttribute('aria-pressed', 'true')
-    expect(within(view).getByTestId('ranking-panel')).toHaveTextContent('Kept 67 of 100')
+    fireEvent.click(within(view).getAllByTestId('results-call')[1])
+    expect(within(view).getAllByTestId('results-call')[1]).toHaveAttribute('aria-pressed', 'true')
     expect(within(view).getByTestId('ranking-panel')).toHaveTextContent('Hadley Linen Shirt')
-    expect(within(view).getByTestId('ranking-panel')).not.toHaveTextContent('Kept 64 of 100')
-    expect(within(view).getAllByTestId('ranking-panel')).toHaveLength(1)
+    fireEvent.click(within(view).getByTestId('ranking-compare-open'))
+    expect(within(view).getByTestId('ranking-fit')).toHaveTextContent('67 of 100 kept')
+    expect(within(view).queryByText(/64 of 100/)).toBeNull()
+    expect(within(view).getAllByTestId('ranking-compare')).toHaveLength(1)
   })
 
   it('returns to "This week at Pellier" from the wordmark, leaving the conversation', async () => {

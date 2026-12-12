@@ -1,7 +1,7 @@
 """The Operator's credit card, in the terminal's words.
 
 The Operator shows a credit as rows of ``label, status word, one plain sentence``
-(``pellier/frontend/src/operator/components/ProposedCreditCard.tsx``). The lab checks and
+(``pellier/frontend/src/operator/components/creditChecks.ts``). The lab checks and
 the Wrap-up print the same rows with the same words, so a participant who read the card
 reads the terminal without learning a second vocabulary. The card is TypeScript and this is
 Python, so the two are held together by ``tests/test_terminal_redesign.py``, which fails when

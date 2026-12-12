@@ -15,15 +15,6 @@
   }
 }
 
-/* One chooser on screen at a time: while the panel is docked open, its
-   "Signed in as" chips do the header control's job. Closed, or stacked on a
-   phone, the header control is back. */
-@media (min-width: 1080px) {
-  html[data-ask-docked='true'] .pellier-header-chooser {
-    display: none;
-  }
-}
-
 /* ---- Panel shell ---- */
 .cd-drawer {
   position: fixed;
@@ -512,7 +503,6 @@
 .cd-drawer .sf-body { padding: 20px 0 8px; }
 .cd-drawer .sf-greeting { font-size: 24px; }
 .cd-drawer .sf-action { min-height: 48px; gap: 14px; line-height: 1.5; }
-.cd-drawer .ec-persona-cover { height: 100px; }
 
 /* ---- Stacked under the page (< 1080px) ---- */
 @media (max-width: 1079.98px) {
@@ -547,7 +537,6 @@
   .cd-drawer .sf-eyebrow-row { display: none; }
   .cd-drawer .sf-greeting { font-size: 22px; margin-bottom: 10px; }
   .cd-drawer .sf-section { margin-top: 18px; }
-  .cd-drawer .ec-persona-cover { height: 84px; }
   .cd-keyboard-hint { display: none; }
 }
 

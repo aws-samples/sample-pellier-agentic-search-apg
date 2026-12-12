@@ -12,7 +12,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   ANSWERED_REQUEST, APPROVED_REVIEW, BOOK, EXECUTED_REVIEW, INVESTIGATION_EVENTS, INVESTIGATION_TAIL,
-  NADIA_ME, OPEN_REQUEST, PENDING_REVIEW, RECORD, RECORDED_ONCE, WRITE_KEY, detail, sse,
+  NADIA_ME, OPEN_REQUEST, PENDING_REVIEW, RECORD, RECORDED_ONCE, WRITE_KEY, attemptEntry, detail, sse, withAttempts,
 } from './fixtures/jessica-case'
 
 const SHOTS = process.env.OPERATOR_SHOTS ?? 'test-results/operator-states'
@@ -42,6 +42,7 @@ interface Desk {
   record: Record<string, unknown> | null
   investigated: boolean
   executions: number
+  attempts: Array<Record<string, unknown>>
 }
 
 function executeResult(desk: Desk) {
@@ -91,7 +92,11 @@ async function stubDesk(page: Page, desk: Desk) {
     if (path.endsWith('/api/operator/reviews/41/execute')) {
       desk.executions += 1
       const denied = desk.executions === 1
-      desk.review = denied ? DENIED_REVIEW : EXECUTED_REVIEW
+      const at = `2026-10-04T15:0${desk.executions + 2}:00+00:00`
+      desk.attempts.push(denied
+        ? attemptEntry('denied', at)
+        : attemptEntry('allowed', at, { replay: desk.executions > 2, creditId: 12 }))
+      desk.review = withAttempts(denied ? DENIED_REVIEW : EXECUTED_REVIEW, desk.attempts)
       desk.record = denied ? NOTHING_WRITTEN : RECORDED_ONCE
       return route.fulfill(json(executeResult(desk)))
     }
@@ -115,7 +120,7 @@ for (const theme of ['light', 'dark'] as const) {
   for (const width of [1440, 390]) {
     test(`${theme} theme at ${width}px: investigation, approval, DENY, ALLOW, replay`, async ({ page }) => {
       test.setTimeout(120_000)
-      const desk: Desk = { review: PENDING_REVIEW, record: null, investigated: false, executions: 0 }
+      const desk: Desk = { review: PENDING_REVIEW, record: null, investigated: false, executions: 0, attempts: [] }
       await stubDesk(page, desk)
       await page.emulateMedia({ colorScheme: theme })
       await page.setViewportSize({ width, height: width < 760 ? 844 : 900 })
@@ -131,7 +136,7 @@ for (const theme of ['light', 'dark'] as const) {
 
       await page.goto('/operator/reviews/41')
       await page.getByTestId('operator-review-confirm').click()
-      await expect(page.getByText('Approved by Nadia')).toBeVisible()
+      await expect(page.getByTestId('operator-credit-checks').getByText('Approved by Nadia')).toBeVisible()
       await page.waitForTimeout(400)
       await page.screenshot({ path: shot('2-review-approved'), fullPage: true })
 
@@ -148,9 +153,8 @@ for (const theme of ['light', 'dark'] as const) {
 
       // A reload keeps the saved approval, the request's own path and the counts.
       await page.reload()
-      await expect(page.getByText('Approved by Nadia')).toBeVisible()
+      await expect(page.getByTestId('operator-credit-checks').getByText('Approved by Nadia')).toBeVisible()
       await expect(page.getByTestId('operator-credit-denied')).toContainText('Your approval is saved.')
-      await expect(page.getByTestId('operator-credit-request-path')).toContainText('AgentCore Gateway')
       await expect(page.getByTestId('operator-review-request-path')).toContainText('AgentCore Gateway')
       await page.getByTestId('operator-review-receipt-details').locator('summary').click()
       await expect(page.getByTestId('operator-review-rows')).toContainText('0 store_credits rows and 0 tool_audit rows for this key')
@@ -166,15 +170,23 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByTestId('operator-credit-replayed')).toContainText('Replayed, no new row')
       await expect(page.getByTestId('operator-credit-replayed')).toContainText('credit #12 already recorded')
       await expect(page.getByTestId('operator-credit-replayed')).toContainText('Still 1 store_credits row and 1 tool_audit row for this key.')
+      // The denial is still on the page, in order, beside the allowed attempt and the replay.
+      const history = page.getByTestId('operator-attempt-history')
+      await expect(history.locator('.op-history-what')).toHaveText([
+        'Approved by Nadia', 'Execute Cedar DENY, nothing written',
+        'Execute again ALLOW, credit #12', 'Replay same key, nothing applied',
+      ])
       await page.waitForTimeout(400)
       await page.screenshot({ path: shot('5-replay'), fullPage: true })
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+      expect(overflow).toBeLessThanOrEqual(0)
     })
   }
 }
 
 test('a denial beside tables that could not be read claims no count', async ({ page }) => {
   const unreadable = { ...NOTHING_WRITTEN, readable: false }
-  const desk: Desk = { review: DENIED_REVIEW, record: unreadable, investigated: true, executions: 1 }
+  const desk: Desk = { review: DENIED_REVIEW, record: unreadable, investigated: true, executions: 1, attempts: [] }
   await stubDesk(page, desk)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/operator/reviews/41')

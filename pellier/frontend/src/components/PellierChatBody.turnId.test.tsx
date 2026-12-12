@@ -34,7 +34,6 @@ function renderBody(messages: AgentChatMessage[], builderView: boolean) {
       onEditRequest={vi.fn()}
       onAuthenticate={vi.fn()}
       addToCart={vi.fn()}
-      persona={null}
       builderView={builderView}
     />,
   )
@@ -70,6 +69,19 @@ describe('the turn id in the Builder view', () => {
     const failure = { code: 'service_unavailable' as const, retryable: true, query: 'a linen throw' }
     renderBody([answer({ content: '', failure })], true)
     expect(screen.getByTestId('turn-id')).toHaveTextContent(TURN)
+  })
+
+  it('sits inside the open fold when the turn has steps, and the Router finding stays on the closed fold', () => {
+    const route = {
+      id: 'route', label: 'Understanding your request', status: 'done' as const,
+      finding: 'Sent to the Catalog agent (default)', tags: ['Router'],
+    }
+    renderBody([answer({ steps: [route] })], true)
+    expect(screen.queryByTestId('turn-id')).not.toBeInTheDocument()
+    expect(screen.getByTestId('turn-fold-route')).toHaveTextContent('Sent to the Catalog agent (default)')
+    fireEvent.click(screen.getByTestId('turn-fold'))
+    expect(screen.getByTestId('turn-id')).toHaveTextContent(TURN)
+    expect(screen.queryByTestId('turn-fold-route')).not.toBeInTheDocument()
   })
 
   it('copies the id and says so', async () => {

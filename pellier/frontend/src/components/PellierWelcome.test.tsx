@@ -77,6 +77,16 @@ describe('composeWelcomeGreeting', () => {
     expect(fetchSpy.mock.calls.map(([input]) => String(input))).toContain('/api/products?persona=fresh')
   })
 
+  it('never states a piece count, so the panel cannot disagree with the grid header', async () => {
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => String(input).startsWith('/api/products')
+      ? Promise.resolve(new Response(JSON.stringify([{ id: 1, name: 'A' }, { id: 2, name: 'B' }]), { status: 200 }))
+      : liveFetch(input)))
+    render(<PellierWelcome onSend={onSend} persona={{ id: 'marco', edit: 'marco', display_name: 'Marco' } as never} />)
+    await screen.findByRole('region', { name: 'Ideas to begin your conversation' })
+    expect(await screen.findByText('Your edit is ready. Tell me what you have in mind.')).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/\d+ pieces/)
+  })
+
   it('keeps editorial photography available while the live edit is loading', () => {
     vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
     render(<PellierWelcome onSend={onSend} persona={{ id: 'marco', display_name: 'Marco' } as never} />)

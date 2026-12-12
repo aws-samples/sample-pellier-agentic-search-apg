@@ -21,8 +21,10 @@
  * mounted inside a router. Tests wrap it in `MemoryRouter`.
  */
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { Check, Plus } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
+import { useOptionalCart } from '../contexts/CartContext'
 import { RESULTS } from '../copy'
 import type { PellierProduct } from '../services/types'
 import { stockLine } from '../utils/stockLine'
@@ -75,6 +77,10 @@ export default function ProductCard({ product, index, pick = false, showColor = 
   // A photo that fails to load leaves the frame empty, never a broken-image icon and its alt text.
   const [photoFailed, setPhotoFailed] = useState(false)
   const cardRef = useRef<HTMLElement | null>(null)
+  const cart = useOptionalCart()
+  // A piece the store cannot sell is never offered for the bag from the card.
+  const canQuickAdd = Boolean(cart) && stock.tone === 'good'
+  const inBag = cart?.items.some(item => item.productId === product.id) ?? false
 
   useEffect(() => {
     const node = cardRef.current
@@ -137,24 +143,46 @@ export default function ProductCard({ product, index, pick = false, showColor = 
       {/* The photograph is a decorative duplicate of the name's link: out of
           the accessibility tree and the tab order, so assistive tech and
           keyboard users get exactly one link per card. */}
-      <Link to={detailPath} aria-hidden="true" tabIndex={-1} className="pellier-card-photo">
-        {photoFailed || !product.imageUrl ? <ProductPhotoUnavailable /> : (
-          <ResponsiveImage
-            src={product.imageUrl}
-            alt={product.name}
-            widths={[480, 960, 1122]}
-            sizes="(min-width: 700px) 360px, 50vw"
-            loading="lazy"
-            decoding="async"
-            pictureClassName="block h-full w-full"
-            className="h-full w-full object-cover"
-            style={{ objectPosition: product.imagePosition ?? 'center center' }}
-            onError={() => setPhotoFailed(true)}
-          />
-        )}
-      </Link>
-      {/* Over the photo, but outside its hidden link, so it is read. */}
-      {pick ? <span className="pellier-card-pick">{RESULTS.PICK}</span> : null}
+      <div className="pellier-card-media">
+        <Link to={detailPath} aria-hidden="true" tabIndex={-1} className="pellier-card-photo">
+          {photoFailed || !product.imageUrl ? <ProductPhotoUnavailable /> : (
+            <ResponsiveImage
+              src={product.imageUrl}
+              alt={product.name}
+              widths={[480, 960, 1122]}
+              sizes="(min-width: 700px) 360px, 50vw"
+              loading="lazy"
+              decoding="async"
+              pictureClassName="block h-full w-full"
+              className="h-full w-full object-cover"
+              style={{ objectPosition: product.imagePosition ?? 'center center' }}
+              onError={() => setPhotoFailed(true)}
+            />
+          )}
+        </Link>
+        {canQuickAdd ? (
+          <button
+            type="button"
+            className="pellier-card-add"
+            data-testid={`product-card-add-${product.id}`}
+            data-added={inBag ? 'true' : undefined}
+            aria-label={inBag ? RESULTS.addedToBag(product.name) : RESULTS.addToBag(product.name)}
+            onClick={() => {
+              cart?.addToCart({
+                productId: product.id,
+                name: product.name,
+                price: product.price,
+                image: product.imageUrl,
+                origin: 'search-quick-add',
+              })
+            }}
+          >
+            {inBag ? <Check size={18} aria-hidden="true" /> : <Plus size={18} aria-hidden="true" />}
+          </button>
+        ) : null}
+        {/* Over the photo, but outside its hidden link, so it is read. */}
+        {pick ? <span className="pellier-card-pick">{RESULTS.PICK}</span> : null}
+      </div>
 
       <div className="pellier-card-copy">
         <span className="pellier-card-brand">{product.brand}</span>

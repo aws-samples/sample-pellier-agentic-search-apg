@@ -8,6 +8,7 @@ import type {
   OperatorBook,
   OperatorClientRecord,
   OperatorCreditRequest,
+  OperatorOrder,
   OperatorReview,
   OperatorReviewDetail,
   OperatorReviewQueue,
@@ -113,6 +114,41 @@ export const EXECUTED_REVIEW: OperatorReview = {
       policyDigest: `sha256:${'d'.repeat(64)}`, detail: null,
       label: 'The Gateway answered: allowed',
     },
+    attempts: [{
+      outcome: 'allowed', at: '2026-10-04T15:04:00+00:00', idempotencyKey: WRITE_KEY, rail: 'gateway-mcp',
+      policy: 'ALLOW', engineMode: 'ENFORCE', matchingForbids: ['credit_limit_forbid'], policyEngineId: 'engine-1',
+      policyDigest: `sha256:${'d'.repeat(64)}`, detail: null,
+      label: 'The Gateway answered: allowed',
+      replay: false, creditId: 12,
+    }],
+  },
+}
+
+/**
+ * Jessica's credit as the story goes: Cedar denied the first Execute, the second
+ * was allowed and paid credit 12, and a Replay with the same key applied nothing.
+ * The history is what `approvals.attempts` holds; `lastAttempt` is the newest.
+ */
+const ENGINE = { engineMode: 'ENFORCE', matchingForbids: ['credit_limit_forbid'], policyEngineId: 'engine-1', policyDigest: `sha256:${'d'.repeat(64)}` }
+export const PAID_AFTER_DENIAL_REVIEW: OperatorReview = {
+  ...EXECUTED_REVIEW,
+  execution: {
+    ...EXECUTED_REVIEW.execution!,
+    attempts: [
+      {
+        outcome: 'denied', at: '2026-10-04T15:03:00+00:00', idempotencyKey: WRITE_KEY, rail: 'gateway-mcp', policy: 'DENY',
+        ...ENGINE, detail: 'Tool call not allowed due to policy enforcement', label: 'The Gateway answered: denied',
+        replay: false, creditId: null,
+      },
+      {
+        outcome: 'allowed', at: '2026-10-04T15:04:00+00:00', idempotencyKey: WRITE_KEY, rail: 'gateway-mcp', policy: 'ALLOW',
+        ...ENGINE, detail: null, label: 'The Gateway answered: allowed', replay: false, creditId: 12,
+      },
+      {
+        outcome: 'allowed', at: '2026-10-04T15:05:00+00:00', idempotencyKey: WRITE_KEY, rail: 'gateway-mcp', policy: 'ALLOW',
+        ...ENGINE, detail: null, label: 'The Gateway answered: allowed', replay: true, creditId: 12,
+      },
+    ],
   },
 }
 
@@ -132,6 +168,13 @@ export const DENIED_ON_RELOAD: OperatorReview = {
       policyDigest: `sha256:${'d'.repeat(64)}`, detail: 'Tool call not allowed due to policy enforcement',
       label: 'The Gateway answered: denied',
     },
+    attempts: [{
+      outcome: 'denied', at: '2026-10-04T15:04:00+00:00', idempotencyKey: WRITE_KEY, rail: 'gateway-mcp',
+      policy: 'DENY', engineMode: 'ENFORCE', matchingForbids: ['credit_limit_forbid'], policyEngineId: 'engine-1',
+      policyDigest: `sha256:${'d'.repeat(64)}`, detail: 'Tool call not allowed due to policy enforcement',
+      label: 'The Gateway answered: denied',
+      replay: false, creditId: null,
+    }],
   },
 }
 
@@ -152,6 +195,13 @@ export const UNWRITTEN_REVIEW: OperatorReview = {
       policyDigest: null, detail: 'missing AGENTCORE_GATEWAY_URL',
       label: 'Refused by the desk: missing AGENTCORE_GATEWAY_URL',
     },
+    attempts: [{
+      outcome: 'refused', at: '2026-10-04T15:04:00+00:00', idempotencyKey: WRITE_KEY, rail: 'refused',
+      policy: 'NOT_EVALUATED', engineMode: null, matchingForbids: [], policyEngineId: null,
+      policyDigest: null, detail: 'missing AGENTCORE_GATEWAY_URL',
+      label: 'Refused by the desk: missing AGENTCORE_GATEWAY_URL',
+      replay: null, creditId: null,
+    }],
   },
 }
 
@@ -163,6 +213,7 @@ export const NO_ANSWER_STORED_REVIEW: OperatorReview = {
     executionTurnId: 'turn-execution-1', idempotencyKey: WRITE_KEY, rail: null,
     notes: { policy: 'No answer from the Gateway is stored for this attempt. The tool_audit and store_credits rows for this key are all the record there is.' },
     lastAttempt: null,
+    attempts: [],
   },
 }
 
@@ -178,6 +229,7 @@ export const IN_FLIGHT_REVIEW: OperatorReview = {
       policy: 'PENDING', engineMode: 'ENFORCE', matchingForbids: ['credit_limit_forbid'], policyEngineId: 'engine-1',
       policyDigest: `sha256:${'d'.repeat(64)}`, detail: null, label: 'Sent, no answer stored yet',
     },
+    attempts: [],
   },
 }
 
@@ -194,7 +246,13 @@ export const PROBE_REVIEW: OperatorReview = {
   decidedBy: 'lab4-policy-check', decidedByName: 'lab4-policy-check', policyCheckProbe: true,
 }
 
-export const DETAIL_ORDERS = RECORD.orders.slice(0, 2)
+/**
+ * The orders a review's detail carries. The API's hydrated order has no return state
+ * and no credit link, so neither does this: those come from the client record.
+ */
+export const DETAIL_ORDERS: OperatorOrder[] = RECORD.orders.slice(0, 2).map(
+  ({ returnStatus: _returnStatus, returned: _returned, creditId: _creditId, ...order }) => order,
+)
 
 export function detail(review: OperatorReview, record: OperatorReviewDetail['record'] = null): OperatorReviewDetail {
   return {

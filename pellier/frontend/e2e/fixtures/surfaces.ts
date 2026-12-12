@@ -328,7 +328,7 @@ export const SURFACES: Surface[] = [
       await stubStorefront(page)
       await page.goto('/')
       await expect(page.getByTestId('bag-count')).toHaveText('1')
-      await page.getByTestId('sticky-header').getByRole('button', { name: 'Bag' }).click()
+      await page.getByTestId('surface-navigation').getByRole('button', { name: 'Bag' }).click()
       await expect(page.getByRole('dialog', { name: /bag/i })).toContainText('Stoneware Pour-Over Set')
     },
   },

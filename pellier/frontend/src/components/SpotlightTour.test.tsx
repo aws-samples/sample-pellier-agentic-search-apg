@@ -11,6 +11,7 @@ import {
 } from './tourChapters'
 
 let reducedMotion = false
+vi.mock('./StorefrontControls', () => ({ BagButton: () => null, ShopperChip: () => null, useControlsInRow: () => false }))
 vi.mock('motion/react', async (importOriginal) => ({
   ...(await importOriginal<typeof import('motion/react')>()),
   useReducedMotion: () => reducedMotion,

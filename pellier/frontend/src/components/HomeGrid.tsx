@@ -15,7 +15,7 @@
  * the grid, not of the page, and moves focus to its heading. A new shopper
  * starts on page 1.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import CatalogPager, { withPage } from './CatalogPager'
 import ProductCard from './ProductCard'
@@ -124,7 +124,14 @@ function useCatalogPage(
   return { load, extent }
 }
 
-export default function HomeGrid() {
+interface HomeGridProps {
+  /** The search-or-ask field, beside the title. */
+  ask?: ReactNode
+  /** One row of suggestions under the header. */
+  suggestions?: ReactNode
+}
+
+export default function HomeGrid({ ask, suggestions }: HomeGridProps = {}) {
   const { prefsVersion } = useAuth()
   const { persona } = usePersona()
   const [params, setParams] = useSearchParams()
@@ -165,18 +172,22 @@ export default function HomeGrid() {
   return (
     <div ref={shellRef} className="pellier-edit-shell pellier-home-grid pb-16 md:pb-20" data-testid="home-collection">
       <div className="pellier-gridhead">
-        <h2 ref={headingRef} tabIndex={-1} data-testid="home-grid-title" className="pellier-statement">
-          {title}
-        </h2>
-        {extent ? (
-          <p className="pellier-gridhead-meta">
-            <span data-testid="home-grid-count">{HOME_GRID.pieces(extent.total)}</span>
-            {ready && ready.products.length > 0 ? (
-              <span className="pellier-gridhead-range" data-testid="home-grid-range">{rangeOf(ready)}</span>
-            ) : null}
-          </p>
-        ) : null}
+        <div className="pellier-gridhead-titles">
+          <h2 ref={headingRef} tabIndex={-1} data-testid="home-grid-title" className="pellier-statement">
+            {title}
+          </h2>
+          {extent ? (
+            <p className="pellier-gridhead-meta">
+              <span data-testid="home-grid-count">{HOME_GRID.pieces(extent.total)}</span>
+              {ready && ready.products.length > 0 ? (
+                <span className="pellier-gridhead-range" data-testid="home-grid-range">{rangeOf(ready)}</span>
+              ) : null}
+            </p>
+          ) : null}
+        </div>
+        {ask}
       </div>
+      {suggestions}
 
       {load.status === 'loading' ? (
         <>

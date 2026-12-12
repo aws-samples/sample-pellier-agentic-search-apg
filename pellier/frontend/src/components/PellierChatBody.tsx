@@ -15,9 +15,9 @@ import { motion, AnimatePresence, useReducedMotion } from 'motion/react'
 import { Terminal } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { AgentChatMessage } from '../hooks/useAgentChat'
-import type { PersonaSnapshot } from '../contexts/PersonaContext'
 import type { CartItemOrigin } from '../contexts/CartContext'
 import ProductArtifactCard from './ProductArtifactCard'
+import PairCard, { pairOf } from './PairCard'
 import StylistHandoffCard from './StylistHandoffCard'
 import ChatFailureCard, { type ReauthState } from './ChatFailureCard'
 import { useTourChapter } from './tourChapters'
@@ -34,11 +34,9 @@ import {
   type RankingPayload,
 } from './turn'
 import { PAGE_RANKING_ID, useStoreResults } from '../contexts/StoreResultsContext'
-import { imageSrc } from '../utils/assetPath'
 import { catalogTurnFollowUps } from '../utils/catalogFollowUps'
 import { productsNamedInAnswer } from '../utils/answerCards'
 import { nextJourneyPrompt } from '../data/workshopJourneys'
-import { SHOPPER } from '../copy'
 import '../styles/pellier-chat.css'
 import '../styles/pellier-welcome.css'
 import '../styles/turn.css'
@@ -62,7 +60,13 @@ interface PellierChatBodyProps {
     image?: string
     origin: CartItemOrigin
   }) => void
-  persona: PersonaSnapshot | null
+  /** Add several pieces at once: the pair card's "Add both". */
+  addAllToCart?: (
+    products: Array<{ productId: number; name: string; price: number; image?: string }>,
+    origin: CartItemOrigin,
+  ) => void
+  /** Ids already in the bag. */
+  bagIds?: ReadonlySet<number>
   /** Show layer tags, evidence lines and the ranking panel on each step. */
   builderView?: boolean
 }
@@ -109,24 +113,6 @@ function followupsForMessage(message: AgentChatMessage, precedingUserQuery: stri
   return [scripted, ...catalog.filter((chip) => chip !== scripted)].slice(0, MAX_FOLLOWUPS)
 }
 
-// ---------------------------------------------------------------------------
-// Persona cover banner
-// ---------------------------------------------------------------------------
-function PersonaCoverBanner({ persona }: { persona: PersonaSnapshot | null }) {
-  if (!persona) return null
-  return (
-    <div className="ec-persona-cover">
-      <img src={imageSrc(persona.hero_image)} alt={persona.hero_alt} className="ec-persona-cover-img" />
-      <div className="ec-persona-cover-overlay">
-        <div className="ec-persona-cover-eyebrow">
-          <span className="ec-persona-cover-dot" />
-          {SHOPPER.edit(persona.display_name)}
-        </div>
-      </div>
-    </div>
-  )
-}
-
 /** For each message, the content of the nearest user message before it, found in one pass. */
 function questionBeforeEachMessage(messages: AgentChatMessage[]): (string | undefined)[] {
   let latestQuestion: string | undefined
@@ -149,12 +135,16 @@ export default function PellierChatBody({
   onAuthenticate,
   reauth,
   addToCart,
-  persona,
   builderView = false,
+  addAllToCart,
+  bagIds,
 }: PellierChatBodyProps) {
   const reducedMotion = useReducedMotion()
   useClockTick()
   const precedingUserQueries = useMemo(() => questionBeforeEachMessage(messages), [messages])
+  // The greeting before the first question is the welcome card's job; once the
+  // shopper has asked, the conversation opens on the question.
+  const firstUserIndex = messages.findIndex((message) => message.role === 'user')
   const lastAssistantIndex = (() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i].role === 'assistant') return i
@@ -164,9 +154,8 @@ export default function PellierChatBody({
 
   return (
     <>
-      <PersonaCoverBanner persona={persona} />
       <AnimatePresence initial={false}>
-        {messages.map((message, index) => (
+        {messages.map((message, index) => index < firstUserIndex ? null : (
           <motion.div
             key={`msg-${index}-${message.timestamp.getTime()}`}
             initial={reducedMotion ? false : { opacity: 0, y: 8 }}
@@ -179,6 +168,8 @@ export default function PellierChatBody({
               <AgentMessage
                 message={message}
                 addToCart={addToCart}
+                addAllToCart={addAllToCart}
+                bagIds={bagIds}
                 builderView={builderView}
                 isLastAssistantMessage={index === lastAssistantIndex}
                 precedingUserQuery={precedingUserQueries[index]}
@@ -229,6 +220,8 @@ function UserMessage({ message }: { message: AgentChatMessage }) {
 interface AgentMessageProps {
   message: AgentChatMessage
   addToCart: PellierChatBodyProps['addToCart']
+  addAllToCart?: PellierChatBodyProps['addAllToCart']
+  bagIds?: ReadonlySet<number>
   builderView: boolean
   onFollowUp: (text: string) => void
   onRetry: (text: string) => void
@@ -243,6 +236,8 @@ interface AgentMessageProps {
 function AgentMessage({
   message,
   addToCart,
+  addAllToCart,
+  bagIds,
   builderView,
   onFollowUp,
   onRetry,
@@ -253,7 +248,9 @@ function AgentMessage({
   precedingUserQuery,
 }: AgentMessageProps) {
   const reducedMotion = useReducedMotion()
-  const pageRanking = useStoreResults()?.pageRanking ?? null
+  const storeResults = useStoreResults()
+  const pageRanking = storeResults?.pageRanking ?? null
+  const pageCards = storeResults?.cards?.status === 'ready' ? storeResults.cards.products : null
   const renderRanking = useCallback(
     (ranking: RankingPayload) => (
       <RankingSummary ranking={ranking} onPageId={ranking === pageRanking ? PAGE_RANKING_ID : null} />
@@ -294,11 +291,36 @@ function AgentMessage({
   const emphasisKey = orderedProducts.map((product) => product.name).filter(Boolean).join('\u0000')
   const emphasis = useMemo(() => (emphasisKey ? emphasisKey.split('\u0000') : []), [emphasisKey])
   // A card appears once the sentence that names it has been revealed.
+  const onPage = useMemo(() => new Set((pageCards ?? []).map((card) => String(card.id))), [pageCards])
+  // The page's grid already shows the pieces it holds: the dock keeps only the
+  // cards the page does not, so the answer is not told twice.
   const visibleProducts = recommendedProducts.filter((product) => {
+    if (onPage.has(String(product.id))) return false
     if (revealFinished) return true
     const end = sentenceEndAfter(message.content, product.name)
     return end >= 0 && reveal.length >= end
   })
+  const pair = revealFinished && isLastAssistantMessage && !message.creditRequestPending && addAllToCart
+    ? pairOf(recommendedProducts)
+    : null
+
+  // Once the answer has settled it leads and the steps fold beneath it; while
+  // the turn runs the steps lead, since they are all there is to read.
+  const answerFirst = revealFinished && !message.failure && steps.length > 0
+  const turnIdLine = builderView && message.turnId && (revealFinished || message.failure)
+    ? <TurnIdLine turnId={message.turnId} />
+    : null
+  const stepList = steps.length > 0 ? (
+    <StepList
+      steps={steps}
+      live={!streamDone}
+      builderView={builderView}
+      folded={revealFinished && !message.failure}
+      renderRanking={renderRanking}
+      latest={VISIBLE_STEPS}
+      footer={turnIdLine}
+    />
+  ) : null
 
   const statusState = message.failure ? 'failed' : message.status?.state ?? 'working'
   const statusLabel = message.failure
@@ -332,16 +354,7 @@ function AgentMessage({
       {/* Status and steps, from real stream events. The pulse stops when the
           turn completes or fails; the list folds once the answer has settled. */}
       {hasTurn && !revealFinished && <StatusLine label={statusLabel} state={statusState} />}
-      {steps.length > 0 && (
-        <StepList
-          steps={steps}
-          live={!streamDone}
-          builderView={builderView}
-          folded={revealFinished && !message.failure}
-          renderRanking={renderRanking}
-          latest={VISIBLE_STEPS}
-        />
-      )}
+      {!answerFirst ? stepList : null}
 
       {message.failure && (
         <ChatFailureCard
@@ -430,12 +443,30 @@ function AgentMessage({
         </section>
       )}
 
+      {pair && addAllToCart ? (
+        <PairCard
+          pair={pair}
+          inBag={bagIds ?? new Set<number>()}
+          onAddBoth={(items) =>
+            addAllToCart(
+              items.map((product) => ({
+                productId: product.id,
+                name: product.name,
+                price: product.price,
+                image: product.image || '',
+              })),
+              'search-quick-add',
+            )
+          }
+        />
+      ) : null}
+
+      {answerFirst ? stepList : null}
+
       {/* Builder view: the id that joins this answer to its tool_audit rows and
           its spans in CloudWatch. Shown once the turn settles, so it never
           moves the answer while it reveals. */}
-      {builderView && message.turnId && (revealFinished || message.failure) ? (
-        <TurnIdLine turnId={message.turnId} />
-      ) : null}
+      {answerFirst ? null : turnIdLine}
 
       {revealFinished && isLastAssistantMessage && !message.failure && (
         <div className="ec-followups">

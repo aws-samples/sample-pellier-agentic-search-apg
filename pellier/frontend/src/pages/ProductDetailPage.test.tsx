@@ -39,6 +39,7 @@ vi.mock('../contexts/AuthContext', () => ({
 }))
 
 vi.mock('../contexts/CartContext', () => ({
+  useOptionalCart: () => undefined,
   useCart: () => ({ items: [], addToCart, setCartOpen: vi.fn() }),
 }))
 

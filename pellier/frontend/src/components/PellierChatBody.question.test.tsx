@@ -43,7 +43,6 @@ function chips(messages: AgentChatMessage[]): string[] {
         onEditRequest={vi.fn()}
         onAuthenticate={vi.fn()}
         addToCart={vi.fn()}
-        persona={null}
       />
     </MemoryRouter>,
   )

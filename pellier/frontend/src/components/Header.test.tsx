@@ -8,7 +8,7 @@
  *  - shared lowercase Pellier wordmark above the storefront controls
  *  - signed-out visitors open the shopper chooser, where choosing is a sign-in
  *  - signed-in visitors open the same portrait-led PersonaModal to switch
- *  - bag icon with live count badge
+ *  - the bag and the shopper chip, in the shared bar beside Ask Pellier
  *  - sticky with backdrop-filter blur
  *
  * The CartContext, PersonaContext and AuthContext are mocked at the module
@@ -27,11 +27,11 @@ import { UIProvider } from '../contexts/UIContext'
 
 // --- Mocks -------------------------------------------------------------
 
-// useCart — only `items` and `setCartOpen` are exercised by Header.
+// useOptionalCart — only `items` and `setCartOpen` are exercised, by the bag in the shared bar.
 let mockCartItems: Array<{ productId: number; quantity: number }> = []
 const setCartOpen = vi.fn()
 vi.mock('../contexts/CartContext', () => ({
-  useCart: () => ({
+  useOptionalCart: () => ({
     items: mockCartItems,
     setCartOpen,
   }),
@@ -358,6 +358,32 @@ describe('Header — Bag badge', () => {
     ]
     renderHeader()
     expect(screen.getByTestId('bag-count')).toHaveTextContent('3')
+  })
+})
+
+describe('Header — the bag and the chip between a phone and a small laptop', () => {
+  it('sit in the Storefront row there, so one bag and one chip are on screen', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('min-width: 781px') && query.includes('max-width: 899px'),
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+    mockCartItems = [{ productId: 1, quantity: 2 }]
+    renderHeader()
+    expect(screen.getAllByRole('button', { name: 'Bag' })).toHaveLength(1)
+    expect(screen.getAllByTestId('persona-pill')).toHaveLength(1)
+    const row = screen.getByTestId('sticky-header')
+    expect(row).toContainElement(screen.getByRole('button', { name: 'Bag' }))
+    expect(row).toContainElement(screen.getByTestId('persona-pill'))
+    expect(screen.getByTestId('surface-navigation')).not.toContainElement(screen.getByTestId('bag-count'))
+  })
+
+  it('sit in the shared bar everywhere else, and not in the row', () => {
+    renderHeader()
+    const row = screen.getByTestId('sticky-header')
+    expect(row).not.toContainElement(screen.getByRole('button', { name: 'Bag' }))
+    expect(screen.getByTestId('surface-navigation')).toContainElement(screen.getByTestId('persona-pill'))
   })
 })
 

@@ -1,0 +1,96 @@
+/* The bag and the shopper chip at the right end of the shared bar. */
+.pellier-bag {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.pellier-bag-count {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  display: flex;
+  min-width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  border-radius: var(--dl-r-pill);
+  background: var(--dl-ink);
+  color: var(--dl-on-ink);
+  font: 600 11px/1 var(--dl-font-sans);
+  pointer-events: none;
+}
+
+.pellier-shopper-chip {
+  display: inline-flex;
+  min-height: 44px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 6px;
+  font-size: 14.5px;
+  white-space: nowrap;
+}
+
+.pellier-shopper-chip[data-signed-in='false'] {
+  padding-left: 14px;
+}
+
+.pellier-shopper-chip-name {
+  max-width: 132px;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+.pellier-shopper-chip-chev {
+  opacity: 0.6;
+}
+
+/* Below a wide desktop the chip keeps the avatar or icon, so the bar's one row
+   still holds every control; the accessible name carries the words. */
+@media (max-width: 1180px) {
+  .pellier-shopper-chip {
+    width: 44px;
+    justify-content: center;
+    padding: 0;
+  }
+  .pellier-shopper-chip-name,
+  .pellier-shopper-chip-chev {
+    display: none;
+  }
+}
+
+/* Narrow phones: the bar holds the wordmark, bag, Ask Pellier, chip and menu
+   in one row at 320px, so the controls give up padding before any of them
+   leaves the bar. Every target stays at least 40px. */
+@media (max-width: 380px) {
+  .pellier-surface-bar {
+    gap: 4px;
+    padding-inline: 12px;
+  }
+  .pellier-surface-bar .pellier-surface-tools {
+    gap: 2px;
+  }
+  .pellier-surface-bar .pellier-ask-button {
+    gap: 6px;
+    padding-inline: 10px;
+    font-size: 14px;
+  }
+  .pellier-surface-bar .pellier-bag button,
+  .pellier-surface-bar .pellier-shopper-chip,
+  .pellier-surface-bar .pellier-surface-menu-button {
+    width: 40px;
+    min-height: 40px;
+    height: 40px;
+  }
+  .pellier-surface-bar .pellier-brand {
+    font-size: 27px;
+  }
+}
+
+@media (max-width: 340px) {
+  .pellier-surface-bar .pellier-ask-button .tn-dot:not([data-running='true']) {
+    display: none;
+  }
+}

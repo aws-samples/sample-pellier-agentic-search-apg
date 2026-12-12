@@ -144,7 +144,7 @@
   margin-left: auto;
 }
 
-@media (min-width: 561px) {
+@media (min-width: 781px) {
   /* The first control after the surface switch takes the free space, so the
      theme control sits against Ask Pellier at the old 10px. */
   .pellier-surface-menu > :nth-child(2) {
@@ -242,7 +242,7 @@
    fold into the menu, and each target there is at least 44px. On the
    Storefront, Shop, Stories and About lead the menu and the storefront row
    hides its own menu button, so the page has one. */
-@media (max-width: 560px) {
+@media (max-width: 780px) {
   .pellier-surface-bar { gap: 8px; }
 
   .pellier-surface-storefront {

@@ -5,6 +5,7 @@ import { NAV } from '../copy'
 import { useUI } from '../contexts/UIContext'
 import { signInIsForOperator } from '../services/passwordAuth'
 import ThemeControl from '../theme/ThemeControl'
+import { BagButton, ShopperChip, useControlsInRow } from './StorefrontControls'
 import { TourHost, TourReplayButton } from './SpotlightTour'
 import { BuilderViewToggle } from './turn'
 import Wordmark from './Wordmark'
@@ -12,7 +13,7 @@ import '../styles/surface-navigation.css'
 import '../styles/turn.css'
 
 /** The width at or below which the switches fold into the menu. Keep in step with surface-navigation.css. */
-const PHONE_MEDIA = '(max-width: 560px)'
+const PHONE_MEDIA = '(max-width: 780px)'
 
 function useIsPhone(): boolean {
   const [phone, setPhone] = useState(() => window.matchMedia?.(PHONE_MEDIA).matches ?? false)
@@ -55,12 +56,16 @@ function surfaceFor(path: string, search: string): Surface {
  * Keeping the query string preserves an exact review, customer, lab, or turn
  * when someone returns from the other surface.
  *
+ * On Storefront routes the right end also holds the bag, left of Ask Pellier,
+ * and the shopper chip, right of it (StorefrontControls). The Operator and the
+ * sign-in page carry neither.
+ *
  * The Ask Pellier button opens the docked panel on storefront routes; its
  * copper dot pulses only while a turn runs (signature element 2).
  *
  * The Builder view switch is global: it governs the storefront's "How it
  * ranked" panel, the dock's evidence and the Operator's investigation. On a
- * phone (560px and narrower) the surface switch, the Builder view switch and
+ * phone (780px and narrower) the surface switch, the Builder view switch and
  * the theme control fold into one menu beside Ask Pellier, so the bar stays
  * one row and every target is at least 44px. On the Storefront the menu also
  * holds Shop, Stories and About, and the storefront row drops its own menu
@@ -92,6 +97,8 @@ export default function SurfaceNavigation() {
   }, [active, pathname, search, hash])
 
   const phone = useIsPhone()
+  const controlsInRow = useControlsInRow()
+  const controlsInBar = onStorefront && !controlsInRow
   const [menuOpen, setMenuOpen] = useState(false)
   const barRef = useRef<HTMLDivElement>(null)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
@@ -176,6 +183,7 @@ export default function SurfaceNavigation() {
       )}
       {onStorefront || phone ? (
       <div className="pellier-surface-tools">
+        {controlsInBar ? <BagButton /> : null}
         {onStorefront ? (
           <button
             type="button"
@@ -189,6 +197,7 @@ export default function SurfaceNavigation() {
             Ask Pellier
           </button>
         ) : null}
+        {controlsInBar ? <ShopperChip /> : null}
         {phone ? (
           <button
             ref={menuButtonRef}

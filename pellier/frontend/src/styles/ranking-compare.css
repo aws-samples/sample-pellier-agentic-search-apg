@@ -1,0 +1,681 @@
+/* ========================================================================
+ * "How it ranked", compared: the slope chart and the strip that opens it.
+ *
+ * One row pitch (--rk-row) sets the chart's rhythm: the left labels, the SVG
+ * curves and the final-order list all step by it, so a line ends exactly on
+ * its row. The curves are drawn in row units (viewBox height = rows) with
+ * non-scaling strokes, so their weight never stretches. Tokens only: the
+ * accent marks the selected line, its endpoints and its row; the page ground
+ * stays --dl-bg (true black in dark).
+ * ======================================================================== */
+
+.rk {
+  --rk-row: 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font-family: var(--dl-font-sans);
+  color: var(--dl-ink);
+}
+
+.rk-back {
+  display: inline-flex;
+  align-self: flex-start;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dl-ink-2);
+  font: 400 15px/1.4 var(--dl-font-sans);
+  cursor: pointer;
+}
+
+.rk-back:hover { color: var(--dl-ink); }
+
+.rk-back:focus-visible,
+.rk-fit:focus-visible,
+.rk-link:focus-visible,
+.rk-option:focus-visible {
+  outline: 2px solid var(--dl-accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.rk-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rk-title {
+  font-size: clamp(36px, 4vw, 52px);
+  letter-spacing: -0.04em;
+  outline: none;
+}
+
+.rk-fit {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 18px;
+  border: 1px solid var(--dl-line-strong);
+  border-radius: var(--dl-r-pill);
+  background: transparent;
+  color: var(--dl-ink);
+  font: 450 15px/1 var(--dl-font-sans);
+  cursor: pointer;
+}
+
+.rk-fit:hover { background: var(--dl-paper-2); }
+
+.rk-subtitle {
+  margin: -6px 0 0;
+  max-width: 62ch;
+  color: var(--dl-ink-2);
+  font-size: 17px;
+  line-height: 1.5;
+}
+
+.rk-fit-panel {
+  padding: 14px 18px;
+  border: 1px solid var(--dl-line);
+  border-radius: var(--dl-r-md);
+  background: var(--dl-paper);
+  color: var(--dl-ink-2);
+  font-size: 14.5px;
+  line-height: 1.55;
+}
+
+.rk-fit-panel p { margin: 0; }
+.rk-fit-panel p + p { margin-top: 4px; }
+
+/* ---- The selected item ---- */
+.rk-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 18px;
+  padding: 18px;
+  border-radius: var(--dl-r-card);
+  background: var(--dl-paper-2);
+}
+
+.rk-thumb {
+  display: block;
+  flex-shrink: 0;
+  width: 76px;
+  height: 92px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--dl-paper);
+}
+
+.rk-thumb picture,
+.rk-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.rk-card-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rk-eyebrow {
+  color: var(--dl-muted);
+  font: 500 11.5px/1.3 var(--dl-font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.rk-card-name {
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.rk-move {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  color: var(--dl-accent);
+  font-size: 15px;
+}
+
+.rk-move-ranks {
+  display: inline-flex;
+  gap: 8px;
+  color: var(--dl-ink-2);
+  font: 400 12.5px/1 var(--dl-font-mono);
+}
+
+.rk-stats {
+  display: grid;
+  grid-auto-flow: column;
+  gap: 8px 32px;
+  margin: 0;
+}
+
+.rk-stats dt {
+  color: var(--dl-ink-2);
+  font-size: 15px;
+}
+
+.rk-stats dd {
+  margin: 6px 0 0;
+  font: 500 17px/1.2 var(--dl-font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rk-stats small {
+  display: block;
+  margin-top: 4px;
+  color: var(--dl-ink-2);
+  font: 400 14px/1.25 var(--dl-font-mono);
+  white-space: normal;
+}
+
+/* ---- The chart ---- */
+.rk-chart {
+  margin-top: 4px;
+}
+
+.rk-cols {
+  display: grid;
+  --rk-axis: 44px;
+  --rk-seg-min: 24px;
+  grid-template-columns: repeat(var(--rk-n, 1), var(--rk-axis) minmax(var(--rk-seg-min), 1fr)) minmax(280px, 2.2fr);
+}
+
+.rk-cols-head {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--dl-line);
+  color: var(--dl-ink-2);
+  font-size: 15px;
+}
+
+.rk-stage-head { white-space: nowrap; }
+
+.rk-final-head {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  gap: 0;
+  padding-left: 6px;
+}
+
+.rk-final-head > span:nth-child(2) { padding-left: 56px; }
+.rk-score-head { padding-right: 14px; text-align: right; }
+
+.rk-body {
+  position: relative;
+  height: calc(var(--rk-rows) * var(--rk-row));
+  padding-top: 0;
+}
+
+.rk-left {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rk-left li {
+  display: flex;
+  height: var(--rk-row);
+  align-items: center;
+  color: var(--dl-ink-2);
+  font: 400 14.5px/1 var(--dl-font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.rk-left li span {
+  display: inline-grid;
+  min-width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 50%;
+}
+
+/* A break in the axis: ranks between this slot and the one above are not in the list. */
+.rk-left li[data-gap='true'] {
+  position: relative;
+}
+.rk-left li[data-gap='true']::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 2px;
+  width: 24px;
+  height: 7px;
+  border-top: 1.5px solid var(--dl-line-strong);
+  border-bottom: 1.5px solid var(--dl-line-strong);
+  transform: skewX(-24deg);
+}
+
+.rk-gap-note {
+  margin: 0;
+  color: var(--dl-muted);
+  font: 400 13px/1.4 var(--dl-font-sans);
+}
+
+.rk-left li[data-selected='true'] span {
+  background: var(--dl-accent);
+  color: var(--dl-on-ink);
+  font-weight: 600;
+}
+
+.rk-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.rk-line {
+  fill: none;
+  stroke: var(--dl-line-strong);
+  stroke-width: 1.5px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+  transition: stroke 200ms ease, stroke-width 200ms ease;
+}
+
+/* Each stage's segment draws left to right in stage order when the chart opens. */
+.rk-seg {
+  animation: rk-draw 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--rk-stage, 0) * 260ms);
+}
+@keyframes rk-draw {
+  from { clip-path: inset(-6px 100% -6px -6px); }
+  to { clip-path: inset(-6px -6px -6px -6px); }
+}
+
+.rk-line[data-dashed='true'] { stroke-dasharray: 4 4; }
+
+.rk-line-on {
+  stroke: var(--dl-accent);
+  stroke-width: 2.5px;
+}
+
+.rk-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 14px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.rk-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.rk-option {
+  display: grid;
+  grid-template-columns: 44px 32px minmax(0, 1fr) auto;
+  height: var(--rk-row);
+  align-items: center;
+  gap: 0 12px;
+  padding: 0 14px 0 6px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background-color 160ms ease;
+}
+
+.rk-option:hover { background: var(--dl-paper-2); }
+
+.rk-option[aria-selected='true'] {
+  background: var(--dl-accent-soft);
+  color: var(--dl-accent);
+}
+
+.rk-final {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--dl-ink-2);
+  font: 400 14.5px/1 var(--dl-font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.rk-option[aria-selected='true'] .rk-final {
+  background: var(--dl-accent);
+  color: var(--dl-on-ink);
+  font-weight: 600;
+}
+
+.rk-option .rk-thumb {
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+}
+
+.rk-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 15.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rk-rule { margin-left: 4px; }
+
+.rk-score {
+  color: var(--dl-ink-2);
+  font: 400 13.5px/1 var(--dl-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.rk-option[aria-selected='true'] .rk-score { color: inherit; }
+
+.rk-nofused {
+  margin: 0;
+  color: var(--dl-ink-2);
+  font-size: 15px;
+}
+
+/* ---- Sentence, math, foot ---- */
+.rk-sentence {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 4px 0 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--dl-line);
+  color: var(--dl-ink);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.rk-sentence svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--dl-accent);
+}
+
+.rk-link {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 6px;
+  margin: -12px 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dl-accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.rk-chev { transition: transform 160ms ease; }
+.rk-chev[data-open='true'] { transform: rotate(180deg); }
+
+.rk-math {
+  padding: 16px 18px;
+  border: 1px solid var(--dl-line);
+  border-radius: var(--dl-r-md);
+  background: var(--dl-paper);
+  font-size: 14.5px;
+}
+
+.rk-math p { margin: 0 0 10px; color: var(--dl-ink-2); }
+.rk-math p:last-child { margin-bottom: 0; }
+
+.rk-math dl { display: grid; gap: 6px; margin: 0; }
+
+.rk-math dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.rk-math dt { color: var(--dl-ink-2); }
+.rk-math dd { margin: 0; font: 400 13.5px/1.4 var(--dl-font-mono); font-variant-numeric: tabular-nums; text-align: right; }
+.rk-math-sum { padding-top: 6px; border-top: 1px solid var(--dl-line); }
+.rk-math-note { margin-top: 10px; }
+
+.rk-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  color: var(--dl-muted);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.rk-foot p { margin: 0; }
+.rk-foot .rk-link { font-size: 14.5px; }
+
+/* ---- The strip on the results page ---- */
+.rk-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 0;
+  border-top: 1px solid var(--dl-line);
+  border-bottom: 1px solid var(--dl-line);
+  font-family: var(--dl-font-sans);
+}
+
+.rk-strip-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.rk-strip-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--dl-ink);
+  font: 500 20px/1.2 var(--dl-font-heading);
+  letter-spacing: -0.02em;
+}
+
+.rk-strip-title svg { color: var(--dl-accent); }
+
+.rk-strip-method {
+  margin: 0;
+  color: var(--dl-muted);
+  font-size: 13.5px;
+}
+
+.rk-compare {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--dl-ink);
+  background: none;
+  color: var(--dl-ink);
+  font: 450 15px/1 var(--dl-font-sans);
+  cursor: pointer;
+}
+
+.rk-compare:focus-visible {
+  outline: 2px solid var(--dl-accent);
+  outline-offset: 4px;
+}
+
+.rk-strip-items {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rk-strip-item {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--dl-ink-2);
+  font-size: 15px;
+}
+
+.rk-strip-item b {
+  color: var(--dl-ink);
+  font-weight: 600;
+}
+
+.rk-strip-item .rk-arrow { color: var(--dl-accent); align-self: center; flex-shrink: 0; }
+
+.rk-strip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rk-ranks {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  font: 400 14px/1.2 var(--dl-font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .rk-card { grid-template-columns: auto minmax(0, 1fr); }
+  .rk-stats { grid-column: 1 / -1; grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 12px; padding-top: 12px; border-top: 1px solid var(--dl-line-strong); }
+  .rk-stats dd { font-size: 14px; white-space: normal; }
+  .rk-stats small { overflow-wrap: anywhere; }
+  .rk-strip-items { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 10px; }
+  .rk-strip-item { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .rk-strip-item .rk-strip-name { max-width: 100%; font-size: 12.5px; color: var(--dl-muted); }
+}
+
+@media (max-width: 560px) {
+  .rk { --rk-row: 40px; }
+  .rk-cols { --rk-axis: 26px; --rk-seg-min: 8px; grid-template-columns: repeat(var(--rk-n, 1), var(--rk-axis) minmax(var(--rk-seg-min), 0.5fr)) minmax(0, 2.4fr); }
+  .rk-stage-head { font-size: 11.5px; }
+  .rk-final-head { grid-template-columns: 30px minmax(0, 1fr) auto; padding-left: 2px; font-size: 12.5px; }
+  .rk-final-head > span:nth-child(2) { padding-left: 8px; }
+  .rk-option { grid-template-columns: 30px minmax(0, 1fr) auto; padding: 0 8px 0 2px; gap: 0 8px; }
+  .rk-option .rk-thumb { display: none; }
+  .rk-final { width: 26px; height: 26px; font-size: 13px; }
+  .rk-name { font-size: 14px; }
+  .rk-score { font-size: 12px; }
+  .rk-left li { font-size: 13px; }
+  .rk-left li span { min-width: 24px; height: 24px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rk-line, .rk-option, .rk-chev { transition: none; }
+  .rk-seg { animation: none; }
+}
+
+/* ---- The funnel: filter, then rank ---- */
+.rk-funnel {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 18px 20px;
+  border: 1px solid var(--dl-line);
+  border-radius: var(--dl-r-md);
+  background: var(--dl-paper);
+}
+
+.rk-funnel-title {
+  color: var(--dl-ink-2);
+  font: 500 15px/1.2 var(--dl-font-sans);
+  letter-spacing: 0.01em;
+}
+
+.rk-funnel-bar {
+  display: flex;
+  gap: 3px;
+  height: 18px;
+}
+
+.rk-funnel-seg {
+  flex-basis: 0;
+  min-width: 4px;
+  border-radius: 4px;
+}
+
+.rk-funnel-removed {
+  background: repeating-linear-gradient(135deg, var(--dl-line-strong) 0 3px, transparent 3px 6px);
+  box-shadow: inset 0 0 0 1px var(--dl-line-strong);
+}
+
+.rk-funnel-kept { background: var(--dl-accent); }
+
+.rk-funnel-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--dl-ink);
+  font: 400 17px/1.3 var(--dl-font-sans);
+}
+
+.rk-num {
+  font: 600 17px/1.3 var(--dl-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.rk-funnel-minus { margin-right: 4px; color: var(--dl-ink-2); }
+.rk-funnel-keptnote { padding-left: 4px; }
+
+/* ---- Projector legibility ----
+   Read from the back of a room: chart labels, scores and footnotes are body
+   size, the evidence is never the palest ink, and the lines are thick
+   enough to follow. Tokens only. */
+.rk-line { stroke-width: 2.5px; }
+.rk-line-on { stroke-width: 4px; }
+.rk-hit { stroke-width: 16px; }
+.rk-strip-method,
+.rk-gap-note,
+.rk-foot p,
+.rk-foot .rk-link,
+.rk-fit-panel,
+.rk-math p,
+.rk-math dd,
+.rk-math dt,
+.rk-card .rk-move,
+.rk-eyebrow {
+  font-size: 16px;
+  line-height: 1.5;
+}
+.rk-strip-method,
+.rk-gap-note,
+.rk-foot p { color: var(--dl-ink-2); }
+.rk-eyebrow { font-size: 14px; }
+@media (min-width: 561px) {
+  .rk-left li { font-size: 16px; }
+  .rk-left li span { min-width: 32px; height: 32px; }
+  .rk-score { font-size: 16px; }
+  .rk-name { font-size: 16px; }
+  .rk-cols-head { font-size: 16px; }
+  .rk-stats small { font-size: 15px; }
+}

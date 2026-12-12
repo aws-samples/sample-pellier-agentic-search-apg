@@ -110,7 +110,8 @@ export default function ChatDrawer() {
     pendingConciergeQuery, setTurnRunning,
   } = useUI()
   const { guardrailsEnabled } = useLayout()
-  const { addToCart, cartOpen } = useCart()
+  const { addToCart, addAllToCart, items: bagItems = [], cartOpen } = useCart()
+  const bagIds = useMemo(() => new Set(bagItems.map((item) => item.productId)), [bagItems])
   const {
     persona, switching, conversation, newConversationFailed, startNewConversation,
     clearNewConversationFailed,
@@ -542,7 +543,8 @@ export default function ChatDrawer() {
                 onAuthenticate={query => void signInAgain(query)}
                 reauth={reauthState}
                 addToCart={addToCart}
-                persona={persona}
+                addAllToCart={addAllToCart}
+                bagIds={bagIds}
                 builderView={builderView}
               />
             )}

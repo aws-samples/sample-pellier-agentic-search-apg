@@ -165,40 +165,53 @@ export const REQUESTS_LIMITED =
   "Pellier is limiting requests from this network for a few minutes. Try again shortly.";
 
 /**
- * Editorial hero statement. One accent word per line is split out as an
- * `<em>`; `ACCENT` must appear verbatim inside `HEADLINE` or the headline
- * renders unaccented rather than mis-split.
+ * The storefront's editorial feature: three store-wide slides the shopper
+ * pages through by hand. Each one offers a request to Ask Pellier; asking is
+ * an explicit click, never on load. Nothing here names a shopper: the
+ * signed-in shopper's edit is the collection's own title.
  */
-export const HERO_STATEMENT = {
-  /** The store's line over the headline while signed out. */
-  EYEBROW: "Everyday prices, well made",
-  fresh: {
-    HEADLINE: "Good things for every day.",
-    ACCENT: "every day",
-    LEDE: "Linen, stoneware and the things that get used. Ask Pellier what you need and get a straight answer, from the real catalog.",
-  },
-  marco: {
-    HEADLINE: "Pieces that travel.",
-    ACCENT: "travel",
-  },
-  anna: {
-    HEADLINE: "Gifts, thoughtfully matched.",
-    ACCENT: "thoughtfully",
-  },
-  theo: {
-    HEADLINE: "Quiet pieces, lived-in.",
-    ACCENT: "lived-in",
-  },
-  jessica: {
-    HEADLINE: "Home comforts, made to last.",
-    ACCENT: "comforts",
-  },
+export const EDITORIAL_FEATURE = {
+  LABEL: "Pellier features",
+  PREVIOUS: "Previous feature",
+  NEXT: "Next feature",
+  slides: [
+    {
+      EYEBROW: "Gifts under $100",
+      HEADLINE: "For a new home.",
+      ACCENT: ".",
+      LEDE: "A first cup of coffee. A table set for two. Find a gift they'll use every morning.",
+      CTA: "Find a housewarming gift",
+      PROMPT: "A housewarming gift. In stock, $100 or less.",
+      IMAGE: "/products/hero-anna.png",
+      ALT: "A wrapped gift with a pink ribbon on a wooden stool beside a stoneware vase.",
+    },
+    {
+      EYEBROW: "The table and slow mornings",
+      HEADLINE: "Made for slow mornings.",
+      ACCENT: ".",
+      LEDE: "Stoneware, linen and the small things you reach for first. Ask for what the table needs.",
+      CTA: "Set the table",
+      PROMPT: "Stoneware and linen for the table and slow mornings.",
+      IMAGE: "/products/hero-theo.png",
+      ALT: "A table laid with stoneware and linen in morning light.",
+    },
+    {
+      EYEBROW: "For the trip",
+      HEADLINE: "Pieces that travel.",
+      ACCENT: ".",
+      LEDE: "Packable linen, leather and natural fibers for a long weekend away.",
+      CTA: "Pack for a weekend",
+      PROMPT: "Linen and leather pieces for a long weekend trip.",
+      IMAGE: "/products/hero-marco.png",
+      ALT: "Linen and leather travel pieces laid out for a weekend away.",
+    },
+  ],
 } as const;
 
 /**
- * The large bar on the home page: agentic search, where a search and a
- * question are the same thing. The chips are the moments the storefront shops
- * by, named as the store names them in VOICE.md, until a shopper is signed in.
+ * The bar: agentic search, where a search and a question are the same thing.
+ * The chips are the moments the storefront shops by, named as the store names
+ * them in VOICE.md, until a shopper is signed in.
  */
 export const ASK_BAR = {
   LABEL: "Search or ask Pellier", // copy-allow: search-as-verb
@@ -269,17 +282,32 @@ export const ASK_PANEL = {
     "Search from the box at the top of the page, or choose a shopper below to follow their story: finding, checking stock, remembering, then asking a person before money moves.", // copy-allow: search-as-verb
 } as const;
 
+/** The pairing the answer names, added to the bag together. Prices are per piece; the total is their sum. */
+export const PAIR = {
+  LABEL: "The pair from this answer",
+  together: (total: string): string => `${total} together`,
+  ADD_BOTH: "Add both",
+  ADDED: "In your bag",
+  addBothFor: (first: string, second: string): string => `Add ${first} and ${second} to your bag`,
+} as const;
+
 /**
  * The results view: a question from the home bar or the dock fills the page
  * grid with the pieces that answer came from: the answer's picks first, then
  * the result's own order. Every number is the turn's own evidence.
  */
 export const RESULTS = {
-  title: (query: string): string => `Results for \u201c${query}\u201d`,
+  TITLE: "Pieces that fit",
+  query: (query: string): string => `\u201c${query}\u201d`,
+  BACK: "Storefront",
+  BACK_TO_RESULTS: "Back to the pieces",
+  MORE: "More pieces that fit",
   shown: (count: number): string => `${formatCount(count)} ${count === 1 ? "piece" : "pieces"}`,
   FROM_EARLIER: "from earlier",
   ADDED_BY_PELLIER: "added by Pellier",
   LIMITS: "Requirements",
+  addToBag: (name: string): string => `Add ${name} to your bag`,
+  addedToBag: (name: string): string => `${name} is in your bag`,
   CLEAR: "Show the whole store",
   GRID: "Pieces that fit",
   LOADING: "Loading the pieces",
@@ -732,6 +760,8 @@ export const CHAT_TRUST = {
  */
 export const SHOPPER = {
   CHOOSE: "Choose a shopper",
+  /** The signed-in chip's accessible name, where a phone shows only the avatar. */
+  signedInAs: (name: string): string => `Signed in as ${name}`,
   SIGN_OUT: "Sign out",
   /** The banner over an open conversation: whose edit this is. */
   edit: (displayName: string): string => `${displayName}'s edit`,

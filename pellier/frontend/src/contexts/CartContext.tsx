@@ -68,6 +68,11 @@ export function useCart() {
   return ctx
 }
 
+/** The bag, or undefined outside its provider: the shared header also renders where no bag exists. */
+export function useOptionalCart() {
+  return useContext(CartContext)
+}
+
 // --- Helpers ---
 
 const STORAGE_KEY = 'pellier-cart'

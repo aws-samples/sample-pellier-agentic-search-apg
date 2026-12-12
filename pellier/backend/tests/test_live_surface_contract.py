@@ -209,11 +209,12 @@ def test_persona_hero_descriptions_match_the_refreshed_scenes() -> None:
 
 
 def test_persona_heroes_use_fixed_approved_images() -> None:
-    """The persona files carry the approved scenes; the home hero carries none.
+    """The persona files carry the approved scenes; neither the home hero nor the dock shows one.
 
-    The direction A home opens with the statement and the Ask Pellier bar,
-    not a photograph, so the hero reads no scene metadata at all. The
-    approved images stay for the persona cover inside Ask Pellier.
+    The home opens with the editorial feature, which uses the store's own
+    photography, so the hero reads no scene metadata. The approved dock opens
+    on the conversation (12 Dec 2026 UI study), so Ask Pellier shows no persona
+    cover either; the scenes stay in the persona data the API serves.
     """
     personas = _personas()
     hero = (FRONTEND / "components" / "PellierHero.tsx").read_text()
@@ -223,7 +224,7 @@ def test_persona_heroes_use_fixed_approved_images() -> None:
         assert personas[persona]["hero_image"] == f"/products/hero-{persona}.png"
     assert 'data-testid="persona-hero-image"' not in hero
     assert "hero_image" not in hero
-    assert "persona.hero_image" in chat_body
+    assert "hero_image" not in chat_body
 
 
 def test_voice_transcription_is_not_shipped_when_no_voice_control_exists() -> None:

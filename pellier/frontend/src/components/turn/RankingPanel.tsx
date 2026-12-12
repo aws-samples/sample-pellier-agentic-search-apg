@@ -9,7 +9,7 @@
  *
  * The filter counts come first as chips: what the limits kept, what each
  * limit removed (an excluded value by its own word, "4 candles"), then how
- * many rows each arm returned. Then one row per product: its final position
+ * many rows of the fused pool each arm ranked. Then one row per product: its final position
  * and how far it moved from the fused order (an asterisk when a declared
  * merchandising rule moved it), its full-text rank, its vector rank with the
  * cosine similarity, the fused RRF score with a stacked bar of each arm's

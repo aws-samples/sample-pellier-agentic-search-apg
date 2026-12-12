@@ -15,9 +15,9 @@ import {
   type OperatorClientRecord,
   type OperatorReview,
 } from '../../services/operator'
-import { imageSrc } from '../../utils/assetPath'
 import { useTourChapter } from '../../components/tourChapters'
 import ClientAvatar from '../components/ClientAvatar'
+import OrderThumb from '../components/OrderThumb'
 import { reviewOutcome } from './ReviewQueue'
 import CopyValue from '../components/CopyValue'
 import OperatorSignInAction from '../components/OperatorSignInAction'
@@ -52,15 +52,6 @@ export function activeReview(reviews: OperatorReview[]): OperatorReview | null {
   const real = reviews.filter(r => !r.policyCheckProbe)
   const pool = real.length > 0 ? real : reviews
   return pool.find(r => r.humanState === 'confirmation_required') ?? pool[0] ?? null
-}
-
-const OrderThumb: React.FC<{ src: string; name: string }> = ({ src, name }) => {
-  const [failed, setFailed] = useState(false)
-  const resolved = imageSrc(src)
-  if (!resolved || failed) {
-    return <span className="op-thumb-fallback" aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>
-  }
-  return <img src={resolved} alt="" aria-hidden="true" className="op-thumb" loading="lazy" decoding="async" onError={() => setFailed(true)} />
 }
 
 const ClientRecordPage: React.FC = () => {

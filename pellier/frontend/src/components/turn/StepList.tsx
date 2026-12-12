@@ -37,6 +37,8 @@ export interface StepListProps {
   renderRanking?: (ranking: RankingPayload) => ReactNode
   /** Show only the latest this many steps, the earlier ones behind one control. Unset shows all. */
   latest?: number
+  /** Drawn at the foot of the open fold, such as the turn's id. Not shown while the fold is closed. */
+  footer?: ReactNode
 }
 
 function StepIcon({ status }: { status: TurnStep['status'] }) {
@@ -50,6 +52,9 @@ function statusWord(status: TurnStep['status']): string {
   if (status === 'failed') return 'did not complete'
   return 'done'
 }
+
+/** The id of the step the Router sends first, before any agent runs. */
+export const ROUTE_STEP_ID = 'route'
 
 export function foldSummary(count: number): string {
   return `How Pellier answered, ${count} ${count === 1 ? 'step' : 'steps'}`
@@ -76,6 +81,7 @@ export default function StepList({
   className,
   renderRanking = ranking => <RankingPanel ranking={ranking} />,
   latest,
+  footer,
 }: StepListProps) {
   const [open, setOpen] = useState(defaultOpen)
   const [showEarlier, setShowEarlier] = useState(false)
@@ -129,6 +135,9 @@ export default function StepList({
     </>
   )
   if (!folded) return list
+  // With the Builder view on, the Router's own finding stays on the closed fold, word for word,
+  // so the one decision the turn made before any model ran is never behind a click.
+  const routeFinding = builderView && !open ? steps.find(step => step.id === ROUTE_STEP_ID)?.finding : undefined
   const failed = steps.filter(step => step.status === 'failed').length
   return (
     <div className="tn-fold">
@@ -146,7 +155,14 @@ export default function StepList({
         <span>{(summary ?? foldSummary(steps.length)) + failedSuffix(failed)}</span>
         <ChevronRight size={12} strokeWidth={2} className="tn-chev" aria-hidden="true" />
       </button>
+      {routeFinding ? (
+        <p className="tn-fold-route" data-testid="turn-fold-route">
+          <LayerTag>Router</LayerTag>
+          <span>{routeFinding}</span>
+        </p>
+      ) : null}
       {open && list}
+      {open && footer ? <div className="tn-fold-footer">{footer}</div> : null}
     </div>
   )
 }

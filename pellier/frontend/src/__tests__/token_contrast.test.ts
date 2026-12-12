@@ -93,7 +93,7 @@ describe.each([['light', LIGHT], ['dark', DARK]] as const)('%s theme contrast', 
   })
 
   it('keeps the page ground as the brief states it', () => {
-    expect(theme['--dl-bg']).toBe(_name === 'light' ? '#ffffff' : '#000000')
+    expect(theme['--dl-bg']).toBe(_name === 'light' ? '#fdfcf9' : '#000000')
   })
 })
 
