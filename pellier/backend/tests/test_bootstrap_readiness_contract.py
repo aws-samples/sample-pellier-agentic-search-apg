@@ -112,8 +112,8 @@ def test_claude_code_leaves_the_pinned_editor_extensions_alone() -> None:
 def test_bootstrap_and_preflight_pin_only_claude_5_profiles() -> None:
     """Every Claude model the workshop provisions is a global Claude 5 profile.
 
-    The event accounts are approved for Opus 5 and Sonnet 5, not Haiku, so Claude Code's own
-    fast slot (``ANTHROPIC_DEFAULT_HAIKU_MODEL``) is pinned to Sonnet 5.5.
+    The event accounts are approved for Opus 5.5 and Sonnet 5.5, not Haiku, so Claude Code's
+    own fast slot (``ANTHROPIC_DEFAULT_HAIKU_MODEL``) is pinned to Sonnet 5.5.
     """
     for path in (BOOTSTRAP, REPO / "scripts" / "check_model_access.py"):
         source = path.read_text(encoding="utf-8")

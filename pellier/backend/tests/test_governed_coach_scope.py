@@ -189,6 +189,26 @@ def test_the_box_coach_s_limits_are_deny_rules():
     assert not _matches(deny, 'Read', f'{BOX_REPO}/pellier/backend/services/chat.py')
 
 
+def test_the_coach_offers_only_sonnet_5_5_and_opus_5_5():
+    """12 Dec 2026 event walk: `/model` offered Fable 5.2, which the event account refused with
+    a 403, and a "Custom Haiku model" row that ran Sonnet. Owner: keep only Sonnet 5.5 and Opus
+    5.5. The picker lists just those two rows (Claude Code adds Default, which is Opus 5.5), and
+    the allow-list refuses any other model by name, so `/model fable` never reaches Bedrock.
+    The Opus row is the `opus` alias, so it follows ANTHROPIC_DEFAULT_OPUS_MODEL, which the
+    model preflight moves to Sonnet 5.5 on an account denied Opus."""
+    settings = _managed_settings()
+    assert settings['availableModels'] == ['sonnet', 'opus']
+    picker = settings['modelPicker']
+    assert picker['replaceBuiltInOptions'] is True
+    assert [(row['model'], row['label']) for row in picker['options']] == [
+        ('global.anthropic.claude-sonnet-5-5', 'Sonnet 5.5'), ('opus', 'Opus 5.5')]
+    assert all(row['description'] for row in picker['options'])
+    labs = (ROOT / 'scripts/bootstrap-labs.sh').read_text()
+    assert 'export ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-global.anthropic.claude-sonnet-5-5}' in labs
+    assert ('export ANTHROPIC_DEFAULT_OPUS_MODEL='
+            '${BEDROCK_OPUS_MODEL:-global.anthropic.claude-opus-5-5}') in labs
+
+
 def test_bootstrap_writes_the_managed_settings_before_any_install_and_fails_closed():
     """Managed settings outrank every other settings file, and the participant cannot edit a
     root-owned one. They are written before Node and the CLI, so any install of the CLI starts

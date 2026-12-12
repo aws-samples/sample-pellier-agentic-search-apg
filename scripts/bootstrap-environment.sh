@@ -149,10 +149,32 @@ rm -f "$_node_setup"
 # settings: root-owned, read-only to the participant, and above every other settings file.
 # They are written before Node and the CLI, so any later install of the CLI starts with
 # them, and the CLI is not installed at all when they could not be written.
+# They also hold the coach to the two models event accounts are approved for. Left alone,
+# /model offers Fable 5.2, which an event account refuses with a 403, and a Haiku row that
+# runs Sonnet. modelPicker lists only Sonnet 5.5 and Opus 5.5 (Claude Code adds Default,
+# which is Opus 5.5), and availableModels refuses any other model asked for by name. The
+# Opus row is the opus alias, so it follows ANTHROPIC_DEFAULT_OPUS_MODEL, which the model
+# preflight moves to Sonnet 5.5 on an account denied Opus.
 _coach_rules=false
 if install -d -o root -g root -m 0755 /etc/claude-code && _managed_settings=$(mktemp); then
     cat > "$_managed_settings" << 'MANAGEDEOF'
 {
+  "availableModels": ["sonnet", "opus"],
+  "modelPicker": {
+    "replaceBuiltInOptions": true,
+    "options": [
+      {
+        "model": "global.anthropic.claude-sonnet-5-5",
+        "label": "Sonnet 5.5",
+        "description": "The coach's model for this workshop"
+      },
+      {
+        "model": "opus",
+        "label": "Opus 5.5",
+        "description": "For harder questions, and slower"
+      }
+    ]
+  },
   "permissions": {
     "defaultMode": "auto",
     "ask": [
@@ -224,10 +246,10 @@ if install -d -o root -g root -m 0755 /etc/claude-code && _managed_settings=$(mk
   }
 }
 MANAGEDEOF
-    if python3 -c 'import json, sys; p = json.load(open(sys.argv[1]))["permissions"]; sys.exit(not (p["defaultMode"] == "auto" and p["ask"] and p["deny"]))' "$_managed_settings" \
+    if python3 -c 'import json, sys; s = json.load(open(sys.argv[1])); p = s["permissions"]; sys.exit(not (p["defaultMode"] == "auto" and p["ask"] and p["deny"] and s["availableModels"] and s["modelPicker"]["options"]))' "$_managed_settings" \
         && install -o root -g root -m 0644 "$_managed_settings" /etc/claude-code/managed-settings.json; then
         _coach_rules=true
-        log "✅ Claude Code managed settings: auto mode, with the coach's ask and deny rules (/etc/claude-code/managed-settings.json)"
+        log "✅ Claude Code managed settings: auto mode, the coach's ask and deny rules, and only Sonnet 5.5 and Opus 5.5 in /model (/etc/claude-code/managed-settings.json)"
     else
         warn "Claude Code managed settings could not be checked or written, so the coach is not installed below."
     fi

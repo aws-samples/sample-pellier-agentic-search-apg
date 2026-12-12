@@ -950,7 +950,9 @@ export ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-global.anthropic.claude-sonnet-5-5}
 # background work); left unset, it picks unpinned us.* profiles. Pin both to profiles the
 # model preflight proved for this account: its Opus slot follows BEDROCK_OPUS_MODEL from
 # .env, which the preflight sets to Sonnet 5.5 on an account denied Opus, and the fast slot
-# is Sonnet 5.5, because event accounts are not approved for Haiku.
+# is Sonnet 5.5, because event accounts are not approved for Haiku. The managed settings
+# (bootstrap-environment.sh) keep /model to Sonnet 5.5 and Opus 5.5, so this slot is
+# background work only and never a picker row.
 export ANTHROPIC_DEFAULT_OPUS_MODEL=${BEDROCK_OPUS_MODEL:-global.anthropic.claude-opus-5-5}
 export ANTHROPIC_DEFAULT_HAIKU_MODEL=global.anthropic.claude-sonnet-5-5
 export AWS_REGION=${AWS_REGION:-us-east-1}
