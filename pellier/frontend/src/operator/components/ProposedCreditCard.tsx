@@ -38,19 +38,12 @@ const TITLE_ICONS: Record<StatusKind, typeof Clock> = {
   'receipt-missing': CircleAlert, unverified: CircleAlert, unreadable: CircleAlert, refused: CircleAlert, probe: CircleAlert,
 }
 
-/** The amount as dollars and cents, the cents quieter: `100.00` -> `$100` + `.00`. */
-const Amount: React.FC<{ value: string | null }> = ({ value }) => {
-  if (!value) return <p className="op-credit-amount" data-testid="operator-credit-amount">No amount</p>
-  const point = value.lastIndexOf('.')
-  const whole = point === -1 ? value : value.slice(0, point)
-  const cents = point === -1 ? '' : value.slice(point)
-  return (
-    <p className="op-credit-amount" data-testid="operator-credit-amount">
-      <span>${whole}</span>
-      <span className="op-credit-cents">{cents}</span>
-    </p>
-  )
-}
+/** The amount as one figure, cents set like the dollars: `100.00` -> `$100.00`. */
+const Amount: React.FC<{ value: string | null }> = ({ value }) => (
+  <p className="op-credit-amount" data-testid="operator-credit-amount">
+    {value ? `$${value}` : 'No amount'}
+  </p>
+)
 
 interface StatusProps {
   status: CreditStatus

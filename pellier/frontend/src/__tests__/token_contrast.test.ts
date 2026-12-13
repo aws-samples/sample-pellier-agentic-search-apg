@@ -59,6 +59,8 @@ const TEXT_PAIRS: Array<[string, string]> = [
   ['--dl-tag-good-ink', '--dl-tag-good-bg'],
   ['--dl-tag-blocked-ink', '--dl-tag-blocked-bg'],
   ['--dl-accent-on-ink', '--dl-ink'],
+  ['--dl-panel-ink', '--dl-panel-bg'], ['--dl-panel-accent', '--dl-panel-bg'],
+  ['--dl-panel-good', '--dl-panel-bg'], ['--dl-panel-blocked', '--dl-panel-bg'],
 ]
 
 /**
@@ -111,6 +113,80 @@ const DARK_RULE_PAIRS: Array<[string, string]> = [
 describe('dark rules', () => {
   it.each(DARK_RULE_PAIRS)('%s on %s is 1.25:1 or better', (fg, bg) => {
     expect(contrast(DARK[fg], DARK[bg])).toBeGreaterThanOrEqual(1.25)
+  })
+})
+
+/**
+ * The proposed-credit panel in the Operator is the ink fill in light. In dark it is a raised
+ * near-black panel on the black page, never the inverted cream slab the ink token would give it
+ * (owner, 13 Dec 2026: "this white isn't looking great").
+ */
+const uncommented = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '')
+const operatorCss = uncommented(
+  readFileSync(resolve(here, '../operator/styles/operator.css'), 'utf8'),
+)
+const PANEL_PARTS = new RegExp(
+  '\\.op-(credit-(panel|head|label|amount|cents|reason|status|title|body|actions|error)'
+    + '|live|live-icon|note-replay)\\b',
+)
+/* The properties that paint a color, and the only tokens they may name inside the panel. */
+const COLOR_DECLARATION = new RegExp(
+  '(?:^|;)\\s*(color|background(?:-color)?|border(?:-(?:top|right|bottom|left))?(?:-color)?'
+    + '|outline(?:-color)?|box-shadow|fill|stroke|text-decoration-color|caret-color)\\s*:([^;]*)',
+  'g',
+)
+const PANEL_TOKEN = /^(dl-panel-|panel-)/
+/* A rule that styles part of the amount apart from the rest: cents, a child, a pseudo-element. */
+const AMOUNT_PART = new RegExp(
+  '\\.op-credit-cents|\\.op-credit-amount(\\s*[>+~]|\\s+\\S|::?(first-letter|before|after))',
+)
+
+describe('the proposed-credit panel', () => {
+  it('keeps the ink fill in light', () => {
+    expect(LIGHT['--dl-panel-bg']).toBe(LIGHT['--dl-ink'])
+    expect(LIGHT['--dl-panel-ink']).toBe(LIGHT['--dl-on-ink'])
+  })
+
+  it('gives every panel color a literal value, so these tests read what the browser paints', () => {
+    const declared = [...uncommented(css).matchAll(/(--dl-panel-(?!frame)[a-z-]+):\s*([^;]+);/g)]
+    expect(declared.length).toBeGreaterThanOrEqual(8)
+    for (const [, name, value] of declared) {
+      expect(value.trim(), name).toMatch(/^#[0-9a-fA-F]{6}$/)
+    }
+  })
+
+  it('shows good and blocked in the dark theme\'s tag inks in both themes', () => {
+    for (const theme of [LIGHT, DARK]) {
+      expect(theme['--dl-panel-good']).toBe(DARK['--dl-tag-good-ink'])
+      expect(theme['--dl-panel-blocked']).toBe(DARK['--dl-tag-blocked-ink'])
+    }
+  })
+
+  it('is a raised near-black surface in dark, not a light slab', () => {
+    expect(luminance(DARK['--dl-panel-bg'])).toBeGreaterThan(luminance(DARK['--dl-bg']))
+    expect(contrast(DARK['--dl-panel-bg'], DARK['--dl-bg'])).toBeLessThanOrEqual(1.3)
+  })
+
+  it('takes every color inside the panel from the panel tokens', () => {
+    const rules = [...operatorCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter(([, selector]) => PANEL_PARTS.test(selector))
+    expect(rules.length).toBeGreaterThan(10)
+    for (const [, selector, body] of rules) {
+      for (const [, property, value] of body.matchAll(COLOR_DECLARATION)) {
+        for (const [, token] of value.matchAll(/var\(--([a-z0-9-]+)/g)) {
+          expect(token, `${selector.trim()} ${property}`).toMatch(PANEL_TOKEN)
+        }
+      }
+    }
+    const panel = rules.find(([, selector]) => selector.trim() === '.op-credit-panel')?.[2] ?? ''
+    expect(panel).toMatch(/background:\s*var\(--dl-panel-bg\)/)
+  })
+
+  it('sets the amount as one figure, no part of it styled apart', () => {
+    const parts = [...operatorCss.matchAll(/([^{}]+)\{[^{}]*\}/g)]
+      .map(([, selector]) => selector.trim())
+      .filter((selector) => AMOUNT_PART.test(selector))
+    expect(parts).toEqual([])
   })
 })
 

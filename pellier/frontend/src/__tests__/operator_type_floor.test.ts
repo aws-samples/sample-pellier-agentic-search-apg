@@ -175,3 +175,22 @@ describe('Operator type floor', () => {
     expect(scanned).toContain(join('shared', 'DataTable.tsx'))
   })
 })
+
+/** The px size a rule sets, read from the rule whose selector is exactly `selector`. */
+function ruleSizePx(css: string, selector: string): number {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const body = css.match(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`))?.[1] ?? ''
+  return Number.parseFloat(body.match(/font-size:\s*(\d+(?:\.\d+)?)px\s*;/)?.[1] ?? 'NaN')
+}
+
+describe('Operator type scale', () => {
+  it('sets the shopper request as a lead, between the body and the section titles', () => {
+    // A sentence or two in the Advisor's words, under the client's name: at display size it
+    // outweighed every heading on the review (owner, 13 Dec 2026: "this text is also too large").
+    const css = readFileSync(join(SRC, 'operator', 'styles', 'operator.css'), 'utf8')
+    const subject = ruleSizePx(css, '.operator-root h2.op-case-subject')
+    expect(subject).toBeGreaterThan(ruleSizePx(css, '.operator-root'))
+    expect(subject).toBeLessThan(ruleSizePx(css, '.operator-root .op-ledger-title'))
+    expect(subject).toBeLessThan(ruleSizePx(css, '.operator-root .op-items-title'))
+  })
+})

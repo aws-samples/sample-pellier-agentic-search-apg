@@ -230,6 +230,8 @@ describe("Jessica's record", () => {
     await waitFor(() => expect(api.fetchReview).toHaveBeenCalledWith(41))
     const card = await screen.findByTestId('operator-proposed-credit')
     expect(within(card).getByTestId('operator-credit-amount')).toHaveTextContent('$100.00')
+    // One figure: the cents are set like the dollars, not as a quieter part (owner, 2026-12-13).
+    expect(within(card).getByTestId('operator-credit-amount').childElementCount).toBe(0)
     expect(within(card).getByText('Waiting for Nadia')).toBeInTheDocument()
     expect(within(card).getByTestId('operator-review-confirm')).toBeInTheDocument()
     expect(within(card).getByTestId('operator-review-decline')).toBeInTheDocument()

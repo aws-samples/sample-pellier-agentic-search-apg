@@ -17,6 +17,7 @@
      --dl-ink       primary ink                    #111110 / #f3ebe2
      --dl-on-ink    text on an ink-filled control  #fbf8f2 / #0b0b0b
      --dl-accent    copper, used sparingly         #9a4d20 / #da9562
+     --dl-panel-bg  the Operator's credit panel    #111110 / #161514
    ============================================================ */
 
 :root {
@@ -54,6 +55,17 @@
   --dl-announce-bg:     var(--dl-ink);
   --dl-announce-ink:    var(--dl-on-ink);
   --dl-announce-accent: var(--dl-accent-on-ink);
+  /* The Operator's proposed-credit panel: the ink fill in light; in dark a
+     raised near-black panel with ivory type and the page's copper, as the
+     announcement bar does, never an inverted cream slab on the black page.
+     Good and blocked are the dark theme's tag inks in both themes, so the
+     status reads green or red on the dark panel either way. */
+  --dl-panel-bg:      #111110;
+  --dl-panel-ink:     #fbf8f2;
+  --dl-panel-accent:  #da9562;
+  --dl-panel-good:    #a5d38a;
+  --dl-panel-blocked: #f19a92;
+  --dl-panel-frame:   none;
   /* Over a photograph's scrim, the same in both themes: ivory type and the
      dark theme's copper. */
   --dl-on-photo:        #fbf8f2;
@@ -164,6 +176,10 @@
   --dl-announce-bg:     var(--dl-paper);
   --dl-announce-ink:    var(--dl-ink);
   --dl-announce-accent: var(--dl-accent);
+  --dl-panel-bg:      #161514;
+  --dl-panel-ink:     #f3ebe2;
+  --dl-panel-accent:  #da9562;
+  --dl-panel-frame:   inset 0 0 0 1px rgb(255 255 255 / 9%), 0 24px 48px -28px rgb(0 0 0 / 90%);
   /* 8.0:1 on the bar track, 8.9:1 on the panel. */
   --dl-bar-copper:   #f79a50;
 

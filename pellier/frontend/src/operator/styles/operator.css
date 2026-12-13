@@ -628,16 +628,17 @@
   min-width: 0;
 }
 
-/* Ink on the page in light, cream in dark: the same panel Replayed.png shows, from two tokens. */
+/* The ink fill in light, a raised near-black panel in dark: the --dl-panel tokens. */
 .op-credit-panel {
-  --panel-soft: color-mix(in srgb, var(--dl-on-ink) 72%, transparent);
-  --panel-line: color-mix(in srgb, var(--dl-on-ink) 16%, transparent);
+  --panel-soft: color-mix(in srgb, var(--dl-panel-ink) 72%, transparent);
+  --panel-line: color-mix(in srgb, var(--dl-panel-ink) 16%, transparent);
   display: grid;
   gap: 18px;
   padding: clamp(22px, 2.2vw, 32px);
   border-radius: calc(var(--dl-r-xl) + 4px);
-  background: var(--dl-ink);
-  color: var(--dl-on-ink);
+  background: var(--dl-panel-bg);
+  box-shadow: var(--dl-panel-frame);
+  color: var(--dl-panel-ink);
 }
 
 .op-credit-head {
@@ -664,10 +665,6 @@
   letter-spacing: -0.055em;
   line-height: 1;
   font-variant-numeric: tabular-nums;
-}
-
-.op-credit-cents {
-  color: color-mix(in srgb, var(--dl-on-ink) 52%, transparent);
 }
 
 .op-credit-reason {
@@ -705,15 +702,15 @@
 }
 
 .op-credit-title[data-tone='waiting'] {
-  color: var(--dl-accent-on-ink);
+  color: var(--dl-panel-accent);
 }
 
 .op-credit-title[data-tone='good'] {
-  color: var(--pellier-tag-good-bg);
+  color: var(--dl-panel-good);
 }
 
 .op-credit-title[data-tone='blocked'] {
-  color: var(--pellier-tag-blocked-bg);
+  color: var(--dl-panel-blocked);
 }
 
 .op-credit-body {
@@ -742,7 +739,7 @@
 .op-live-icon {
   width: 16px;
   height: 16px;
-  color: var(--dl-accent-on-ink);
+  color: var(--dl-panel-accent);
   animation: op-spin 1s linear infinite;
 }
 
@@ -770,35 +767,35 @@
 
 .op-credit-error {
   margin: 0;
-  color: var(--pellier-tag-blocked-bg);
+  color: var(--dl-panel-blocked);
   font-size: 14px;
 }
 
-/* Buttons on the panel invert with it: the panel's ground is the button's ink. */
+/* Buttons on the panel invert against it: the panel's ground is the button's ink. */
 .op-credit-panel .op-button {
-  border-color: var(--dl-on-ink);
-  background: var(--dl-on-ink);
-  color: var(--dl-ink);
+  border-color: var(--dl-panel-ink);
+  background: var(--dl-panel-ink);
+  color: var(--dl-panel-bg);
 }
 
 .op-credit-panel .op-button:hover {
-  border-color: color-mix(in srgb, var(--dl-on-ink) 86%, var(--dl-ink));
-  background: color-mix(in srgb, var(--dl-on-ink) 86%, var(--dl-ink));
+  border-color: color-mix(in srgb, var(--dl-panel-ink) 86%, var(--dl-panel-bg));
+  background: color-mix(in srgb, var(--dl-panel-ink) 86%, var(--dl-panel-bg));
 }
 
 .op-credit-panel .op-button-quiet {
-  border-color: color-mix(in srgb, var(--dl-on-ink) 36%, transparent);
+  border-color: color-mix(in srgb, var(--dl-panel-ink) 36%, transparent);
   background: transparent;
-  color: var(--dl-on-ink);
+  color: var(--dl-panel-ink);
 }
 
 .op-credit-panel .op-button-quiet:hover {
-  border-color: var(--dl-on-ink);
+  border-color: var(--dl-panel-ink);
   background: var(--panel-line);
 }
 
 .op-credit-panel .op-button:focus-visible {
-  outline: 2px solid var(--dl-accent-on-ink);
+  outline: 2px solid var(--dl-panel-accent);
   outline-offset: 3px;
 }
 
@@ -1275,10 +1272,11 @@
   margin-right: 14px;
 }
 
+/* The request in the Advisor's words, a sentence or two: a lead under the client's name, set
+   below the 22px section titles, never display type. */
 .operator-root h2.op-case-subject {
-  font-size: clamp(24px, 2.2vw, 31px);
-  letter-spacing: -0.03em;
-  line-height: 1.12;
+  font-size: 20px;
+  line-height: 1.4;
 }
 
 .op-case-label {
