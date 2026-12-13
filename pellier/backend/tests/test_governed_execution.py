@@ -86,6 +86,7 @@ class FakeDb:
         self.statements: List[str] = []
         self.claimed_turns: List[str] = []
         self.last_attempts: List[Dict[str, Any]] = []
+        self.history: List[Dict[str, Any]] = []
         self.writer_statements: List[str] = []
         self.credit_rows = [{"credit_id": 3 + n, "amount_cents": 2500} for n in range(credits)]
         self.audit_rows = list(audits or [])
@@ -134,6 +135,9 @@ class FakeDb:
             import json
 
             self.last_attempts.append(json.loads(params[0]))
+            if "attempts = attempts ||" in query:
+                self.history.append(json.loads(params[1]))
+                return [{"id": params[2]}]
             return [{"id": params[1]}]
         if "give_store_credit" not in query:
             return []
@@ -1558,6 +1562,65 @@ async def test_each_attempt_stores_what_the_gateway_answered(monkeypatch: pytest
 
 
 @pytest.mark.asyncio
+async def test_the_history_keeps_each_terminal_attempt_and_never_a_started_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A denial survives the allowed attempt after it, and a replay says it applied nothing."""
+    _governed(monkeypatch)
+    db = FakeDb()
+    for policy in (ge.POLICY_DENY, ge.POLICY_ALLOW):
+        _gateway_returns(monkeypatch, policy)
+        await ge.execute_confirmed_review(db, approved_review(), operator_sub=OPERATOR_SUBJECT,
+                                          access_token="jwt", engine_state=ENFORCED)
+    assert [e["outcome"] for e in db.history] == ["denied", "allowed"]
+    assert "started" not in [e["outcome"] for e in db.history]
+    denied, allowed = db.history
+    assert denied["replay"] is False and denied["credit_id"] is None
+    assert allowed["replay"] is False
+    # last_attempt keeps its own shape: the history's extra fields are not in it.
+    assert "replay" not in db.last_attempts[-1] and "credit_id" not in db.last_attempts[-1]
+
+
+def test_a_history_entry_takes_replay_and_credit_from_the_result_the_desk_holds() -> None:
+    base = ge.last_attempt("allowed", idempotency_key="k", rail="gateway-mcp", policy="ALLOW",
+                           engine_state=None)
+    replayed = ge.attempt_history_entry(
+        base, {"status": "success", "credit_id": 12, "idempotent_replay": True})
+    assert (replayed["replay"], replayed["credit_id"]) == (True, 12)
+    assert "replay" not in ge.attempt_history_entry(base)
+
+
+@pytest.mark.parametrize("named, kept", [
+    (12, 12), ("12", 12), (None, None), (True, None), (0, None), ("0", None),
+    ("²", None), ("12a", None), (-3, None), (12.0, None), ("9" * 5000, None),
+    (2**53 - 1, 2**53 - 1), (2**53, None), (str(2**60), None),
+])
+def test_a_history_entry_keeps_only_a_real_credit_number(named: Any, kept: Any) -> None:
+    """A malformed credit id is dropped, never raised: a raise would lose the whole record."""
+    base = ge.last_attempt("allowed", idempotency_key="k", rail="gateway-mcp", policy="ALLOW",
+                           engine_state=None)
+    assert ge.attempt_history_entry(base, {"credit_id": named})["credit_id"] == kept
+    stored = {"outcome": "allowed", "at": "t1", "credit_id": named}
+    assert ge.attempts_payload([stored])[0]["creditId"] == kept
+
+
+def test_the_attempts_payload_is_oldest_first_and_ignores_what_is_not_an_attempt() -> None:
+    gateway = {"rail": "gateway-mcp"}
+    stored = [
+        {**gateway, "outcome": "denied", "policy": "DENY", "at": "t1", "replay": False,
+         "credit_id": None},
+        {**gateway, "outcome": "allowed", "policy": "ALLOW", "at": "t2", "replay": True,
+         "credit_id": 12},
+        {"nonsense": True},
+    ]
+    payload = ge.attempts_payload(stored)
+    assert [(a["outcome"], a["replay"], a["creditId"]) for a in payload] == [
+        ("denied", False, None), ("allowed", True, 12)]
+    assert payload[0]["label"] == "The Gateway answered: denied"
+    assert ge.attempts_payload(None) == [] and ge.attempts_payload("[]") == []
+
+
+@pytest.mark.asyncio
 async def test_a_refused_or_failed_attempt_is_stored_too(monkeypatch: pytest.MonkeyPatch) -> None:
     """A reload must tell a refusal and a lost call apart from a denial."""
     _governed(monkeypatch, gateway_url="")
@@ -1567,6 +1630,7 @@ async def test_a_refused_or_failed_attempt_is_stored_too(monkeypatch: pytest.Mon
                                           access_token="jwt", engine_state=ENFORCED)
     assert db.last_attempts[-1]["outcome"] == "refused"
     assert db.last_attempts[-1]["detail"].startswith("missing AGENTCORE_GATEWAY_URL")
+    assert [e["outcome"] for e in db.history] == ["refused"]
 
     _governed(monkeypatch)
 
@@ -1633,6 +1697,28 @@ def test_a_reload_reads_policy_from_the_stored_answer_never_from_the_audit_calle
     assert observed["assurance"]["policy"] == "EVALUATION_INCOMPLETE"
     assert "LOG_ONLY, so that is not a decision" in observed["execution"]["notes"]["policy"]
     assert observed["execution"]["lastAttempt"]["engineMode"] == "LOG_ONLY"
+
+
+def test_a_reload_returns_the_attempt_history_in_order_beside_the_last_attempt() -> None:
+    from routes import operator as OP
+
+    denied = ge.last_attempt("denied", idempotency_key="k", rail="gateway-mcp", policy="DENY",
+                             engine_state=ENFORCED, detail="not allowed")
+    allowed = ge.last_attempt("allowed", idempotency_key="k", rail="gateway-mcp", policy="ALLOW",
+                              engine_state=ENFORCED)
+    row = {**_executed_row(allowed),
+           "attempts": json.dumps([
+               ge.attempt_history_entry(denied, {"status": "denied"}),
+               ge.attempt_history_entry(allowed, {"status": "success", "credit_id": 12}),
+           ])}
+    record = {"readable": True, "auditRows": 1, "auditIds": [7], "auditCaller": "gateway",
+              "appliedAuditRows": 1, "appliedAuditIds": [7],
+              "creditRows": 1, "creditIds": [12], "amountCents": 2500}
+    execution = OP._review_payload(row, record)["execution"]
+    assert [a["outcome"] for a in execution["attempts"]] == ["denied", "allowed"]
+    assert execution["attempts"][1]["creditId"] == 12
+    assert execution["lastAttempt"]["outcome"] == "allowed"
+    assert OP._review_payload(_executed_row(allowed), record)["execution"]["attempts"] == []
 
 
 def test_a_reloaded_denial_reads_deny_and_the_tables_say_nothing_ran() -> None:

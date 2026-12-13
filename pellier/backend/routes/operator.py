@@ -968,6 +968,7 @@ def _execution_payload(
 ) -> Optional[Dict[str, Any]]:
     """Which run wrote what, and the stored answer, for a review whose execution began."""
     from services import governed_execution as ge
+    from services import operator_review as rv
 
     if not row.get("execution_turn_id"):
         return None
@@ -987,4 +988,7 @@ def _execution_payload(
         "rail": rail,
         "notes": notes,
         "lastAttempt": ge.attempt_payload(attempt),
+        # The desk's record of each terminal answer, oldest first. Not proof:
+        # tool_audit and store_credits hold what ran and what was paid.
+        "attempts": ge.attempts_payload(rv.parse_json(row.get("attempts"))),
     }

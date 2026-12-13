@@ -26,5 +26,12 @@ Two SQL files and the catalog loader build the whole `pellier` schema on an empt
 setup again, so a reset database and a fresh one cannot differ. Neither file is
 written to be applied twice: an existing database is rebuilt, never converged.
 
+That has a consequence for a database built before a column existed. `pellier.approvals.attempts`
+(the ordered history of each terminal Execute or Replay answer, kept beside `last_attempt`) is
+created only by `001_schema.sql`. Every Operator read of a review selects it, so on a cluster
+built from an earlier file the Operator cannot list or open any review. Rebuild such a cluster
+with `database-reset.sh` (or the whole-workshop reset). There is no migration step and none is
+added.
+
 The persona profiles and guided prompts the storefront shows are files, not
 tables: `data/personas.json` and `data/scenarios.json`.

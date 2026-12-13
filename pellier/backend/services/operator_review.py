@@ -160,6 +160,7 @@ _REVIEW_COLUMNS = """
         -- store_credits hold what actually ran and what was paid.
         a.execution_turn_id AS execution_turn_id,
         a.last_attempt   AS last_attempt,
+        a.attempts       AS attempts,
         a.order_ids      AS order_ids,
         a.answered_turn_id AS answered_turn_id,
         a.answered_by_review_id AS answered_by_review_id,

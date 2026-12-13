@@ -415,6 +415,11 @@ def test_the_absence_check_waits_for_the_probe_then_passes_on_0_0_1(fresh_db: An
         assert unconfirmed.returncode != 0, unproven
         assert "No Gateway denial was recorded" in unconfirmed.stdout
     lab4.record_probe_attempt(conn, review["id"], denial)
+    # The check's answers are not a person's Execute: however often it runs, the probe
+    # review's history stays empty and the Operator lists no "Execute again" for it.
+    history = conn.execute("SELECT attempts FROM pellier.approvals WHERE id = %s",
+                           (review["id"],)).fetchone()
+    assert history == {"attempts": []}
     done = _psql(fresh_db, ABSENCE)
     assert done.returncode == 0, done.stdout + done.stderr
     assert f"Jessica's write key  {allowed_key}" in done.stdout

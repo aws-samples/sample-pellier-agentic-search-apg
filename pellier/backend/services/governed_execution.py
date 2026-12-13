@@ -415,6 +415,19 @@ _RECORD_LAST_ATTEMPT = """
     RETURNING id
 """
 
+# The same overwrite, and in the same statement the attempt joins the review's
+# history. Only an attempt with an outcome of its own is appended, so "started"
+# (which the answer replaces) never is.
+_RECORD_LAST_ATTEMPT_AND_APPEND = """
+    UPDATE pellier.approvals
+       SET last_attempt = %s::jsonb,
+           attempts = attempts || jsonb_build_array(%s::jsonb)
+     WHERE id = %s
+    RETURNING id
+"""
+
+_TERMINAL_ATTEMPTS = frozenset({ATTEMPT_ALLOWED, ATTEMPT_DENIED, ATTEMPT_REFUSED, ATTEMPT_FAILED})
+
 
 def last_attempt(
     outcome: str,
@@ -449,15 +462,60 @@ def last_attempt(
     }
 
 
-async def record_last_attempt(db: Any, review_id: int, attempt: Mapping[str, Any]) -> None:
-    """Overwrite the review's ``last_attempt``.
+_MAX_CREDIT_ID = 2**53 - 1  # the largest id a browser's number holds exactly
+
+
+def _credit_id(value: Any) -> Optional[int]:
+    """A credit number as a positive int the browser can hold, or None (a bool is not one)."""
+    if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 16:
+        value = int(value)
+    if type(value) is int and 0 < value <= _MAX_CREDIT_ID:
+        return value
+    return None
+
+
+def attempt_history_entry(
+    attempt: Mapping[str, Any], result: Optional[Mapping[str, Any]] = None,
+) -> Dict[str, Any]:
+    """An attempt as ``approvals.attempts`` keeps it: ``last_attempt`` plus the result's facts.
+
+    ``replay`` is the tool result's own ``idempotent_replay`` (the write already
+    applied under this key, so this call applied nothing) and ``credit_id`` the
+    credit the result named. Both come from the answer the desk holds, and are
+    left out when no result came back (a refusal or a failed call).
+    """
+    entry = dict(attempt)
+    if result is not None:
+        entry["replay"] = bool(result.get("idempotent_replay"))
+        entry["credit_id"] = _credit_id(result.get("credit_id"))
+    return entry
+
+
+async def record_last_attempt(
+    db: Any,
+    review_id: int,
+    attempt: Mapping[str, Any],
+    *,
+    result: Optional[Mapping[str, Any]] = None,
+) -> None:
+    """Overwrite the review's ``last_attempt``; append a terminal one to ``attempts`` too.
+
+    Both happen in one UPDATE, so the history and the last answer never
+    disagree. ``last_attempt`` keeps its exact shape; only the appended entry
+    carries ``replay`` and ``credit_id`` (see ``attempt_history_entry``).
 
     Logged, never raised, when the write fails: the attempt's own answer still
     reaches the desk, and ``tool_audit`` and ``store_credits`` stay the
     evidence of what ran and what was paid.
     """
     try:
-        await db.fetch_all(_RECORD_LAST_ATTEMPT, json.dumps(dict(attempt)), int(review_id))
+        if str(attempt.get("outcome") or "") in _TERMINAL_ATTEMPTS:
+            await db.fetch_all(
+                _RECORD_LAST_ATTEMPT_AND_APPEND, json.dumps(dict(attempt)),
+                json.dumps(attempt_history_entry(attempt, result)), int(review_id),
+            )
+        else:
+            await db.fetch_all(_RECORD_LAST_ATTEMPT, json.dumps(dict(attempt)), int(review_id))
     except Exception as exc:  # noqa: BLE001 - the answer is a record, not a gate
         logger.warning("last attempt not stored for review %s: %s", review_id, exc)
 
@@ -544,6 +602,22 @@ def attempt_payload(attempt: Optional[Mapping[str, Any]]) -> Optional[Dict[str, 
         "detail": attempt.get("detail"),
         "label": attempt_label(attempt),
     }
+
+
+def attempts_payload(attempts: Any) -> List[Dict[str, Any]]:
+    """The stored ``attempts`` history in the API's field names, oldest first."""
+    if not isinstance(attempts, list):
+        return []
+    out: List[Dict[str, Any]] = []
+    for stored in attempts:
+        if not isinstance(stored, Mapping) or not stored.get("outcome"):
+            continue
+        payload = attempt_payload(stored) or {}
+        replay = stored.get("replay")
+        payload["replay"] = replay if isinstance(replay, bool) else None
+        payload["creditId"] = _credit_id(stored.get("credit_id"))
+        out.append(payload)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1247,7 +1321,7 @@ async def execute_confirmed_review(
     answered = ATTEMPT_DENIED if policy == POLICY_DENY else ATTEMPT_ALLOWED
     await record_last_attempt(db, review_id, attempt(
         answered, policy=policy, detail=result.get("gateway_message"),
-    ))
+    ), result=result)
 
     # The live answer, then the tables: one reconciliation, the one a reload uses.
     live_aurora, aurora_note = _classify_aurora_axis(policy, result)

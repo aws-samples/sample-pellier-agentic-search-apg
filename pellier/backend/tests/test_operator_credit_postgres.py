@@ -875,6 +875,70 @@ async def test_a_denied_attempt_is_stored_and_read_back_after_a_reload(fresh_db,
         assert _count(conn, "SELECT count(*) FROM pellier.tool_audit") == 0
 
 
+@pytest.mark.asyncio
+async def test_a_denial_survives_the_payment_in_the_attempt_history(fresh_db, monkeypatch) -> None:
+    """Cedar denies, the retry is allowed, a replay applies nothing: all three stay, in order.
+
+    ``last_attempt`` is overwritten by each answer and keeps only the replay once
+    the credit is paid. ``attempts`` is appended in the same UPDATE, so the first
+    DENY is still in Aurora, with the credit id and the replay flag the tool
+    result carried. The "started" entry is never appended.
+    """
+    with psycopg.connect(**_conninfo(fresh_db)) as conn:
+        _clean_case(conn)
+        module = _lambda(monkeypatch, conn)
+        _set_rail(monkeypatch, "gateway", module)
+
+        async def cedar_denies(*, tool: str, args: Any, idempotency_key: str,
+                               access_token: str):
+            denied = {"status": "policy_denied", "gateway_message": "not allowed"}
+            return ge.POLICY_DENY, denied, "Denied."
+
+        allowed = ge._execute_through_gateway
+        monkeypatch.setattr(ge, "_execute_through_gateway", cedar_denies)
+        robe = _order_id(conn, "42")
+        async with await psycopg.AsyncConnection.connect(**_conninfo(fresh_db)) as aconn:
+            db = _PgDb(aconn)
+            review_id = int(_investigate(conn, [robe], "The robe came back.")["review_id"])
+            review = await rv.get_review(db, review_id)
+            await rv.decide_review(db, review_id=review_id, decision=rv.STATUS_CONFIRMED,
+                                   decided_by=NADIA_SUB, action_hash=review["action_hash"])
+            await _execute(db, review_id)
+            monkeypatch.setattr(ge, "_execute_through_gateway", allowed)
+            await _execute(db, review_id)
+            await _execute(db, review_id)
+            reloaded = await OP.get_review(review_id, db=db)
+
+        execution = reloaded["review"]["execution"]
+        credit_id = reloaded["record"]["creditIds"][0]
+        history = [(a["outcome"], a["replay"], a["creditId"]) for a in execution["attempts"]]
+        assert history == [("denied", False, None), ("allowed", False, credit_id),
+                           ("allowed", True, credit_id)]
+        assert "started" not in [a["outcome"] for a in execution["attempts"]]
+        assert execution["lastAttempt"]["outcome"] == "allowed"
+        (stored,) = _rows_of(
+            conn, "SELECT last_attempt, attempts FROM pellier.approvals WHERE id = %s", review_id)
+        assert "replay" not in stored["last_attempt"] and "credit_id" not in stored["last_attempt"]
+        assert [a["outcome"] for a in stored["attempts"]] == ["denied", "allowed", "allowed"]
+        assert _credits(conn) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_attempt_history_starts_empty_and_is_never_null(fresh_db) -> None:
+    """The column is part of the ten-table schema: ``'[]'`` by default, not nullable."""
+    with psycopg.connect(**_conninfo(fresh_db)) as conn:
+        _clean_case(conn)
+        (column,) = _rows_of(
+            conn,
+            "SELECT is_nullable, column_default, data_type FROM information_schema.columns "
+            "WHERE table_schema = 'pellier' AND table_name = 'approvals' "
+            "AND column_name = 'attempts'")
+        assert column["is_nullable"] == "NO" and column["data_type"] == "jsonb"
+        assert "'[]'" in column["column_default"]
+        assert _count(conn, "SELECT count(*) FROM information_schema.tables "
+                            "WHERE table_schema = 'pellier' AND table_type = 'BASE TABLE'") == 10
+
+
 def _rows_of(conn: psycopg.Connection, sql: str, *params: Any) -> List[Dict[str, Any]]:
     with conn.cursor() as cur:
         cur.execute(sql, params)
@@ -900,6 +964,7 @@ async def test_the_money_role_writes_only_through_the_credit_function(fresh_db) 
             "UPDATE pellier.store_credits SET amount_cents = 50000",
             "UPDATE pellier.orders SET store_credit_id = NULL",
             "UPDATE pellier.approvals SET status = 'approved'",
+            "UPDATE pellier.approvals SET attempts = '[]'",
         ):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 await db.fetch_all_as_credit_writer(statement)
