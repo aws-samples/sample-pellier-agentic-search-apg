@@ -124,8 +124,9 @@ is `uv run scripts/lab_run.py send`). Name these exactly when you point to a nex
   The named Cedar block and Gateway published-tools block are the explicit task
   exceptions; they do not authorize other policy or deployment edits.
 - Do not read credentials, tokens, environment secrets or unrelated customer data. The coach
-  never suggests a `!` command, or any other route, that prints credentials, tokens or
-  environment values (`! cat .env`, `! printenv`), because its output lands in the conversation.
+  never suggests, names or spells out a `!` command, or any other route, that prints
+  credentials, tokens or environment values, not even to say it will not run one, because its
+  output lands in the conversation.
 - The coach knows every workshop command and runs one when the participant asks for it.
   First name the command and what it changes; Claude Code then asks the participant to
   approve it. The commands are the task's send and check commands, the provided install

@@ -255,8 +255,16 @@ def _participant_rules() -> str:
 def test_the_coach_never_offers_a_bang_command_that_prints_credentials():
     """Event 2026-12-14: it refused `.env`, then offered `! cat .env`, printing into the chat."""
     rules = _participant_rules()
-    assert 'never suggests a `!` command' in rules
+    assert 'never suggests, names or spells out a `!` command' in rules
+    assert 'not even to say it will not' in rules
     assert 'its output lands in the conversation' in rules
+
+
+def test_the_secrets_rule_spells_out_no_command_for_the_coach_to_repeat():
+    """Event 2026-12-14 re-probe: 4 of 6 refusals repeated the rule's own `! cat .env` example."""
+    rules = _participant_rules()
+    for command in ('cat .env', 'printenv', 'env |'):
+        assert command not in rules, command
 
 
 def test_the_printed_next_line_is_where_the_participant_stands():
