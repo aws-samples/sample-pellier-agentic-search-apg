@@ -10,13 +10,19 @@ import React from 'react'
 import { useBuilderView } from '../../components/turn'
 import type { AttemptEntry, OperatorReview } from '../../services/operator'
 
-/** The reader's own locale and zone, to the minute. Null for a time that does not parse. */
+const UTC_MINUTE: Intl.DateTimeFormatOptions = {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+  timeZone: 'UTC',
+}
+
+/** UTC to the minute, labelled, as the policy time is. Null for a time that does not parse. */
 export function attemptTime(iso: string | null | undefined): string | null {
   if (!iso) return null
   const parsed = new Date(iso)
   return Number.isNaN(parsed.getTime())
     ? null
-    : parsed.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+    : `${parsed.toLocaleString('en-US', UTC_MINUTE)} UTC`
 }
 
 /** What an attempt did, in words that do not lean on color. */

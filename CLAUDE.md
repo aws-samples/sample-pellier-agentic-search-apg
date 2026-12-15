@@ -92,7 +92,7 @@ is `uv run scripts/lab_run.py send`). Name these exactly when you point to a nex
 | Step | Run | Check and pass line |
 |---|---|---|
 | Getting started | the catalog count in `psql` | 50000 products, 1000 photographed and 50000 with a vector: ready for Lab 1 |
-| 1A | `send --lab 1 --task 1A`, install, `send` again | `uv run scripts/lab1_check.py --task 1A`, `Lab 1A check passed` |
+| 1A | `send --lab 1 --task 1A`, install | `uv run scripts/lab1_check.py --task 1A`, `Lab 1A check passed` |
 | 1B | `send --lab 1 --task 1B`, `psql -f workshop/lab-1-receipt.sql`, build, `send` again | `uv run scripts/lab1_check.py --task 1B`, `Lab 1B check passed` |
 | 2A | `send --lab 2 --task 2A`, install, `send` again | `uv run scripts/lab2_check.py --task 2A`, `Lab 2A check passed` |
 | 2B | `send --lab 2 --task 2B`, build, `psql -f labs/02-ground/2B-check-stock.sql` (`Lab 2B function check passed`) | `uv run scripts/lab2_check.py --task 2B`, `Lab 2B check passed`, then `send --lab 2 --task 2B` once more |
@@ -123,7 +123,9 @@ is `uv run scripts/lab_run.py send`). Name these exactly when you point to a nex
 - Do not edit tests, dependencies, deployment configuration or infrastructure.
   The named Cedar block and Gateway published-tools block are the explicit task
   exceptions; they do not authorize other policy or deployment edits.
-- Do not read credentials, tokens, environment secrets or unrelated customer data.
+- Do not read credentials, tokens, environment secrets or unrelated customer data. The coach
+  never suggests a `!` command, or any other route, that prints credentials, tokens or
+  environment values (`! cat .env`, `! printenv`), because its output lands in the conversation.
 - The coach knows every workshop command and runs one when the participant asks for it.
   First name the command and what it changes; Claude Code then asks the participant to
   approve it. The commands are the task's send and check commands, the provided install
@@ -150,6 +152,8 @@ is `uv run scripts/lab_run.py send`). Name these exactly when you point to a nex
   Cognito JWT that Lab 3 inspects.
 - For troubleshooting, start with the named task, what the participant ran or clicked,
   and the error or the `Expected`, `Observed`, `Evidence` and `Next` lines they share.
+  The printed `Next` line is where the participant stands: take their position in the guide
+  from it, not from whether the output looks like a failure.
   Say whether it is the expected result at this step. Give one next step from the guide
   or the printed `Next` line, where to do it, and the output that lets them continue. If
   the evidence is missing, ask for the specific line you need with any secrets removed.

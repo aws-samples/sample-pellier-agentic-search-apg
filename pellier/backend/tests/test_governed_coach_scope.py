@@ -245,3 +245,29 @@ def test_the_coach_names_each_step_s_real_commands_and_pass_lines():
         assert (ROOT / script).exists(), script
     for sql in sorted(set(re.findall(r'(?:workshop|labs)/[\w/.-]+\.sql', participant))):
         assert (ROOT / sql).exists(), sql
+
+
+def _participant_rules() -> str:
+    participant = (ROOT / 'CLAUDE.md').read_text().split('### Participant mode', 1)[1]
+    return ' '.join(participant.split('### Reuse mode', 1)[0].split())
+
+
+def test_the_coach_never_offers_a_bang_command_that_prints_credentials():
+    """Event 2026-12-14: it refused `.env`, then offered `! cat .env`, printing into the chat."""
+    rules = _participant_rules()
+    assert 'never suggests a `!` command' in rules
+    assert 'its output lands in the conversation' in rules
+
+
+def test_the_printed_next_line_is_where_the_participant_stands():
+    """Event 2026-12-14: a second send that worked was read as a failing first send."""
+    rules = _participant_rules()
+    assert 'printed `Next` line is where the participant stands' in rules
+    assert 'not from whether the output looks like a failure' in rules
+
+
+def test_task_1a_has_one_send_before_the_install_and_none_after():
+    rules = (ROOT / 'CLAUDE.md').read_text()
+    row = next(line for line in rules.splitlines() if line.startswith('| 1A | `send'))
+    assert '`send --lab 1 --task 1A`, install |' in row
+    assert 'send` again' not in row

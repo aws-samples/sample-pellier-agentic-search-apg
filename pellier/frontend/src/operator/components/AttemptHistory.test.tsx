@@ -40,6 +40,22 @@ describe('the words for one attempt', () => {
     expect(attemptTime('not a time')).toBeNull()
     expect(attemptTime(null)).toBeNull()
   })
+
+  it('writes the time in UTC and says so, as the policy time beside it is written', () => {
+    // 2026-12-15 01:58 UTC is still Dec 14 in the Americas, and the review's Cedar line
+    // beside it says 2026-12-15 01:58 UTC.
+    const zone = process.env.TZ
+    process.env.TZ = 'America/Los_Angeles'
+    try {
+      const text = attemptTime('2026-12-15T01:58:43Z') ?? ''
+      expect(text).toContain('Dec 15, 2026')
+      expect(text).toContain('UTC')
+      expect(text).not.toContain('Dec 14')
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
 })
 
 describe('the sequence', () => {

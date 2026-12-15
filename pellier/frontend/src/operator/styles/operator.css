@@ -1798,6 +1798,12 @@
 .op-credit-items {
   color: var(--dl-ink-2);
 }
+
+/* In a client or review list row, the third line is a detail under the name:
+   it matches the line above it rather than the record's evidence size. */
+.op-row-body .op-row-sub {
+  font-size: 14px;
+}
 .op-copy-value { font-size: 16px; }
 .op-key dd.op-key-prose,
 .operator-root code,

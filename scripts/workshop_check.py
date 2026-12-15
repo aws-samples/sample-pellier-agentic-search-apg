@@ -278,8 +278,11 @@ NEXT_AFTER_PASS: Dict[str, List[str]] = {
     "4A": ['In the guide, open "Pay the credit once and check the records" and read '
            '"Prove one credit was written".',
            "psql -f workshop/lab-4-absence.sql"],
-    "4B": ['In the guide, open "Pay the credit once and check the records" and read '
-           '"Execute again and replay as Nadia". Then check the deployed rule.',
+    "4B": ['In the guide, open "Pay the credit once and check the records". Wait for Pellier '
+           'workshop terminal to show "Pellier is already using AgentCore." or "Pellier is now '
+           'using AgentCore." (after a retry, "The check request ran on AgentCore Runtime and '
+           'Gateway."). Then pay Jessica as "Execute again and replay as Nadia" says, and check '
+           'the deployed rule.',
            "uv run scripts/lab4_check.py --task 4A"],
 }
 

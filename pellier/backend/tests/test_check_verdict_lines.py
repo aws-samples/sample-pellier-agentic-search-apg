@@ -19,6 +19,7 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "scripts"))
 
 import lab_run  # noqa: E402
+import provision_agentcore_end_to_end as deploy  # noqa: E402
 import workshop_check as check  # noqa: E402
 
 GREEN, RED, OFF = "\033[32m", "\033[31m", "\033[0m"
@@ -232,7 +233,24 @@ def test_a_long_next_sentence_wraps_at_a_word_and_a_command_stays_whole() -> Non
         assert all(len(line) <= 100 for line in lines), lines
         assert " ".join(line.removeprefix("Next  ").strip() for line in told) == steps[0]
         assert [line.strip() for line in lines[len(told):]] == commands
-    assert len(check.next_lines(check.NEXT_AFTER_PASS["4B"], width=100).splitlines()) == 3
+    assert len(check.next_lines(check.NEXT_AFTER_PASS["4B"], width=100).splitlines()) == 5
+
+
+def test_the_4b_next_waits_for_every_line_a_lab_4_deploy_can_end_with() -> None:
+    """Event 2026-12-14: 4B passed mid-deploy, so Execute again met the old Cedar rule.
+
+    After Lab 3 a Lab 4 deploy usually ends with ALREADY_ON_AGENTCORE. It prints the moved line
+    only when Pellier was back on the local agents, and the printed retry ends with the
+    lab3-start.sh --lab-4 closing line.
+    """
+    words = check.NEXT_AFTER_PASS["4B"][0]
+    moved = "Pellier is now using AgentCore."
+    retry = "The check request ran on AgentCore Runtime and Gateway."
+    assert deploy.MOVED_ONTO_AGENTCORE.startswith(moved)
+    assert f'closing="{retry}"' in (REPO / "scripts" / "lab3-start.sh").read_text()
+    assert "Pellier workshop terminal" in words
+    for line in (deploy.ALREADY_ON_AGENTCORE, moved, retry):
+        assert f'"{line}"' in words, line
 
 
 @pytest.mark.parametrize("count, expected", [
