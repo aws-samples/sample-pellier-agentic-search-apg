@@ -932,3 +932,34 @@ def test_a_turns_cost_carries_the_embeddings_its_own_agent_made(service, monkeyp
     rate = embeddings_module._EMBEDDING_USD_PER_MILLION_INPUT_TOKENS
     assert response["cost_breakdown"]["embedding_cost"] == pytest.approx(2_000 * rate / 1e6)
     assert response["estimated_cost_usd"] < 1.0
+
+
+def test_a_handoff_turn_shows_no_card_for_the_owned_piece_it_names(service, monkeypatch) -> None:
+    """The handoff is the answer, so not even a past order's card sits beside it."""
+    from services.turn_identity import TurnIdentity
+
+    class _Orders:
+        async def fetch_all_as(self, *_args: Any) -> List[Dict[str, Any]]:
+            return [{"productId": "9", "name": "Stoneware Bowl", "price": 48,
+                     "price_paid": 48.0, "category": "Home"}]
+
+        async def fetch_all(self, *_args: Any) -> List[Dict[str, Any]]:
+            return []
+
+        async def fetch_one(self, *_args: Any) -> Dict[str, Any]:
+            return {"name": "Theo", "preferences_summary": ""}
+
+    service.db_service = _Orders()
+    theo = TurnIdentity(principal_sub="sub-theo", shopper_customer_id="CUST-THEO",
+                        authenticated=True, principal_username="theo")
+    answer = "I've passed your chipped Stoneware Bowl to a person."
+    handoff = json.dumps({"type": "escalation", "status": "handed_off", "reason": "Chipped."})
+
+    def products(calls: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        events = _run(service, ScriptedAgent(calls, answer), monkeypatch,
+                      message="my bowl arrived chipped", turn_identity=theo)
+        assert len(_of(events, "escalation")) == len(calls)
+        return _of(events, "product")
+
+    assert [e["product"]["name"] for e in products([])] == ["Stoneware Bowl"]
+    assert products([{"tool": "ask_a_person", "result": handoff}]) == []

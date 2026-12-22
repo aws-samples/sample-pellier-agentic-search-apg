@@ -167,7 +167,14 @@ export function CartProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const previous = prevPersonaIdRef.current
     prevPersonaIdRef.current = personaId
-    if (previous !== null && previous !== personaId) setItems([])
+    if (previous === personaId) return
+    if (previous !== null) {
+      setItems([])
+      return
+    }
+    // The kept bag now belongs to the shopper's session; under the old one a reload drops it.
+    const session = localStorage.getItem('pellier-session-id')
+    if (session) localStorage.setItem(CART_SESSION_KEY, session)
   }, [personaId])
 
   // Persist cart to localStorage + stamp the session so stale carts

@@ -131,6 +131,9 @@ export default function RankingCompare({
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Escape') return
+    // Handled here: Ask Pellier, docked beside it, closes on an Escape that reaches the page.
+    event.preventDefault()
+    event.stopPropagation()
     if (mathOpen || fitOpen || numbersOpen) {
       setMathOpen(false)
       setFitOpen(false)

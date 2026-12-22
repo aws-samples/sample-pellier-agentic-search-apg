@@ -341,6 +341,31 @@ describe('turns sent from the terminal', () => {
     expect(reported[0]).toEqual({ type: 'start', query: QUESTION, turnId: TURN })
   })
 
+  it('puts a replayed terminal turn back before the question typed after it', async () => {
+    vi.mocked(sendChatMessageStreaming).mockResolvedValueOnce(
+      { response: 'The tumblers.', products: [], suggestions: [] } as never)
+    const reported: TurnEvent[] = []
+    const mount = () => renderHook(
+      () => useAgentChat({ watchTerminal: true, persistKey: 'order', onTurn: event => reported.push(event) }),
+      { wrapper },
+    )
+    const first = mount()
+    await waitFor(() => expect(live()).toHaveLength(1))
+    deliver(frames())
+    await act(async () => { await first.result.current.sendMessage('Which for a small kitchen?') })
+    await waitFor(() => expect(localStorage.getItem('order')).toContain('The tumblers.'))
+    first.unmount()
+
+    reported.length = 0
+    const second = mount()
+    await waitFor(() => expect(live()).toHaveLength(1))
+    deliver(frames(true))
+    expect(second.result.current.messages.map(message => message.content)).toEqual([
+      QUESTION, 'For a slow morning, the mugs.', 'Which for a small kitchen?', 'The tumblers.',
+    ])
+    expect(reported, 'the page stays on the newer search').toEqual([])
+  })
+
   it('ends a live terminal turn for the page when a new conversation starts mid-turn', async () => {
     const reported: TurnEvent[] = []
     const { result, rerender } = renderHook(

@@ -383,6 +383,11 @@ function settled(messages: AgentChatMessage[]): AgentChatMessage[] {
   )
 }
 
+/** The first question asked after ``at``, or -1 when nothing in the thread is newer. */
+function firstAskedAfter(messages: AgentChatMessage[], at: Date): number {
+  return messages.findIndex(message => message.role === 'user' && message.timestamp > at)
+}
+
 function loadPersistedMessages(
   persistKey: string | undefined,
   fallback: AgentChatMessage[],
@@ -615,11 +620,12 @@ export function useAgentChat(
               m.role === 'assistant' && m.source === 'terminal' && m.turnId === turnId ? fresh : m,
             )
           }
-          return [
-            ...settled(prev),
-            { role: 'user', content: query, timestamp: at, source: 'terminal', turnId },
-            fresh,
-          ]
+          const asked: AgentChatMessage = { role: 'user', content: query, timestamp: at, source: 'terminal', turnId }
+          // Terminal turns are not kept in the browser, so a remount replays them after the
+          // typed ones it restored: each goes back to its place in time.
+          const later = frame.replay === true ? firstAskedAfter(prev, at) : -1
+          if (later >= 0) return [...prev.slice(0, later), asked, fresh, ...prev.slice(later)]
+          return [...settled(prev), asked, fresh]
         })
         const firstSight = !seenHere.has(turnId)
         seenHere.add(turnId)
@@ -632,8 +638,12 @@ export function useAgentChat(
         // The results page follows a live turn, and a replayed one this panel has never
         // shown: the shopper who opens Pellier after sending from the terminal sees that
         // search's limits and ranking, as the guide says. A reconnect's replay of a turn
-        // already on screen, or a replay landing while a typed turn runs, stays in its bubble.
-        if (frame.replay !== true || (firstSight && !sendingRef.current)) {
+        // already on screen, one older than the newest question, or a replay landing while a
+        // typed turn runs, stays in its bubble.
+        if (
+          frame.replay !== true
+          || (firstSight && !sendingRef.current && firstAskedAfter(messagesRef.current, at) < 0)
+        ) {
           started.add(turnId)
           report({ type: 'start', query, turnId })
         }

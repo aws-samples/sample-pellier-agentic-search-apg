@@ -127,9 +127,17 @@ def test_the_command_line_takes_a_lab(tmp_path: Path) -> None:
     repo = make_repo(tmp_path)
     edit(repo, next(e for e in all_exercises() if e.lab == 2))
     edit(repo, next(e for e in all_exercises() if e.lab == 3))
+    edited = {e.destination: (repo / e.destination).read_bytes()
+              for e in all_exercises() if e.lab == 2}
+    backups = tmp_path / "backups"
     done = subprocess.run([sys.executable, str(REPO / "scripts" / "reset_participant_exercises.py"),
-                           "--repo", str(repo), "--lab", "2"], capture_output=True, text=True)
+                           "--repo", str(repo), "--lab", "2"], capture_output=True, text=True,
+                          env={**os.environ, "PELLIER_RESET_BACKUP_DIR": str(backups)})
     assert done.returncode == 0, done.stderr
+    # The whole-workshop reset runs this line, and file repair, which also parks edits, can be
+    # unavailable: the edit must survive here.
+    kept = [path.read_bytes() for path in backups.rglob("*") if path.is_file()]
+    assert any(content in kept for content in edited.values())
     assert exercises._check(repo, 2) == []
     assert exercises._check(repo, 3) != []
 

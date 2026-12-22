@@ -170,10 +170,10 @@ DECLARE
     piece pellier.product_catalog%ROWTYPE;
 BEGIN
     -- The pieces whose name holds every word asked for, best rated first, at most
-    -- five. The shopper's %, _ and \ match only themselves.
-    SELECT array_agg(hit."productId" ORDER BY hit.rating DESC, hit."productId")
-      INTO matched
-      FROM (SELECT p."productId", p.rating
+    -- five, or the piece named in full. The shopper's %, _ and \ match only themselves.
+    SELECT coalesce(array_agg(hit."productId") FILTER (WHERE hit.in_full),
+               array_agg(hit."productId" ORDER BY hit.rating DESC, hit."productId")) INTO matched
+      FROM (SELECT p."productId", p.rating, lower(p.name) = lower(btrim(product_query)) AS in_full
               FROM pellier.product_catalog p
              WHERE regexp_replace(product_query, '[[:space:]]', '', 'g') <> ''
                AND NULLIF(btrim(p."imgUrl"), '') IS NOT NULL
@@ -183,7 +183,7 @@ BEGIN
                     WHERE lower(p.name) NOT LIKE '%' || replace(replace(replace(word,
                               chr(92), chr(92) || chr(92)), '%', chr(92) || '%'),
                               '_', chr(92) || '_') || '%' ESCAPE chr(92))
-             ORDER BY p.rating DESC, p."productId"
+             ORDER BY in_full DESC, p.rating DESC, p."productId"
              LIMIT 5) AS hit;
 
     -- Several pieces match: one row each and no count, so the agent asks which.

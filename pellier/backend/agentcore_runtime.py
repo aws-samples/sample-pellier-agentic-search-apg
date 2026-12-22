@@ -73,6 +73,9 @@ def _answered(
     return {
         "response": str(response),
         "products": list(dispatcher.last_products or []),
+        # What ask_a_person returned, so the app shows the same contact card and
+        # credit request notice as the in-process rail; None without a handoff.
+        "handoff": dispatcher.last_handoff,
         "rail": rail,
         "intent": dispatcher.last_intent,
         "specialist": dispatcher.last_specialist,
@@ -261,6 +264,7 @@ try:
             response = dispatcher(
                 build_remembered_prompt(build_conversation_prompt(prompt, history), remembered)
             )
+            active_requirements.remember_managed_turn()
         finally:
             active_requirements.reset_turn(requirements_turn)
         stop_reason = str(getattr(response, "stop_reason", "") or "")

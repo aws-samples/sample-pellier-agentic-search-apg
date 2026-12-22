@@ -1342,7 +1342,7 @@ class Discovered:
     agentcore_stack: str | None = None
     gateway_role: str | None = None
     resource_ids: list[str] = field(default_factory=list)
-    runtime_id: str | None = None
+    runtime_ids: list[str] = field(default_factory=list)
     kms_key_arn: str | None = None
     kms_key_is_ours: bool = False
     stack_created: Any = None
@@ -1453,7 +1453,7 @@ def discover(runner: Runner, stack_name: str, names: Names) -> Discovered:
         elif kind == "AWS::BedrockAgentCore::Memory":
             found.resource_ids.append(physical)
         elif kind == "AWS::BedrockAgentCore::Runtime":
-            found.runtime_id = physical
+            found.runtime_ids.append(physical)
     return found
 
 
@@ -1601,11 +1601,14 @@ def box_cleanup(
 ) -> tuple[bool, str]:
     """Restore the account-wide settings from the receipt on the box.
 
-    Returns (restored, reason). Nothing needs restoring when the box never created the
-    AgentCore stack, because the provisioner changes the account-wide settings in that same
-    run.
+    Returns (restored, reason). The provisioner starts changing those settings before it
+    creates the AgentCore stack, so a missing stack does not mean they are untouched: a
+    running box is asked. It records each change before making it, so a box with neither the
+    stack nor a receipt changed nothing.
     """
-    if not found.agentcore_stack:
+    if not found.agentcore_stack and (
+        not found.stack_exists or found.instance_state != "running" or not found.instance_id
+    ):
         return True, ""
     if not found.stack_exists:
         return False, "the workshop stack is already gone, so its box could not restore them"
@@ -1622,6 +1625,8 @@ def box_cleanup(
         runner.out("[dry-run] the box's observability teardown was not run, so nothing is proven")
         return True, ""
     if code == RECEIPT_MISSING_CODE or RECEIPT_MISSING in output:
+        if not found.agentcore_stack:
+            return True, ""
         return False, (
             f"the box has no provisioning receipt at {SAVED_RECEIPT} or {TMP_RECEIPT}, so the "
             "account-wide X-Ray settings cannot be restored from it; pass --force to delete "
@@ -1757,9 +1762,9 @@ def delete_agentcore(
 
 
 def delete_agentcore_log_groups(runner: Runner, found: Discovered) -> None:
-    groups = []
-    if found.runtime_id:
-        groups.append(f"/aws/bedrock-agentcore/runtimes/{found.runtime_id}-DEFAULT")
+    groups = [
+        f"/aws/bedrock-agentcore/runtimes/{runtime_id}-DEFAULT" for runtime_id in found.runtime_ids
+    ]
     for resource_id in found.resource_ids:
         groups.append(f"/aws/vendedlogs/bedrock-agentcore/{resource_id}")
         groups.append(f"/aws/vendedlogs/bedrock-agentcore/memory/APPLICATION_LOGS/{resource_id}")
@@ -1769,6 +1774,27 @@ def delete_agentcore_log_groups(runner: Runner, found: Discovered) -> None:
             ignore_missing(runner.clients.logs.delete_log_group),
             logGroupName=group,
         )
+
+
+# The account-wide groups the provisioner may encrypt with the stack's own key.
+SHARED_TRACE_LOG_GROUPS = ("aws/spans", "/aws/application-signals/data")
+
+
+def shared_groups_on_key(runner: Runner, key: str) -> list[str]:
+    """The account-wide trace log groups that still encrypt with ``key``."""
+    held = []
+    for name in SHARED_TRACE_LOG_GROUPS:
+        page = runner.read(
+            f"describe log group {name}",
+            runner.clients.logs.describe_log_groups,
+            logGroupNamePrefix=name,
+        )
+        held += [
+            name
+            for group in page.get("logGroups", [])
+            if group.get("logGroupName") == name and group.get("kmsKeyId") == key
+        ]
+    return held
 
 
 def finish_kms_key(
@@ -1782,6 +1808,11 @@ def finish_kms_key(
         left.append(f"KMS key {key} was supplied to the stack, not created by it")
     elif not restored:
         left.append(f"KMS key {key} stays: the account-wide log groups may still use it")
+    elif held := shared_groups_on_key(runner, key):
+        left.append(
+            f"KMS key {key} stays: the account-wide log group{'s' if len(held) > 1 else ''} "
+            f"{' and '.join(held)} still use{'' if len(held) > 1 else 's'} it"
+        )
     elif not args.schedule_kms_key_deletion:
         left.append(f"the retained KMS key {key} stays until the command below schedules it")
         return True

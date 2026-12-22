@@ -281,6 +281,26 @@ def test_the_record_hydrates_the_client_and_the_referenced_orders() -> None:
     }
 
 
+@pytest.mark.parametrize("table", ["pellier.orders o", "pellier.customers c"])
+def test_a_review_whose_record_cannot_be_read_is_a_503_not_a_review_without_orders(table) -> None:
+    """A person approves from this record, so a failed read must not look like no orders."""
+    class Unreadable(FakeReviewDb):
+        async def fetch_all(self, query: str, *params: Any) -> List[Dict[str, Any]]:
+            if f"FROM {table}" in query:
+                raise RuntimeError("connection lost")
+            return await super().fetch_all(query, *params)
+
+        async def fetch_one(self, query: str, *params: Any) -> Optional[Dict[str, Any]]:
+            if f"FROM {table}" in query and "WHERE a.id" not in query:
+                raise RuntimeError("connection lost")
+            return await super().fetch_one(query, *params)
+
+    db = Unreadable()
+    row = db.add_pending()
+    response = build_client(db).get(f"/api/operator/reviews/{row['review_id']}")
+    assert response.status_code == 503 and response.json()["detail"] == "review_unavailable"
+
+
 def test_the_review_row_stores_no_business_truth() -> None:
     db = FakeReviewDb()
     row = db.add_pending()

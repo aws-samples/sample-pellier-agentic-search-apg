@@ -166,6 +166,10 @@ def catalog_answer(conn: Any, query: str) -> Dict[str, Any]:
     with conn.cursor() as cur:
         cur.execute(_MATCH_SQL.format(tokens=clause), tokens)
         matches = [dict(row) for row in cur.fetchall()]
+        # A piece named in full is that piece, though longer names may hold its words.
+        in_full = [row for row in matches
+                   if str(row["name"]).lower() == str(query).strip().lower()]
+        matches = in_full or matches
         stock: List[Dict[str, Any]] = []
         if len(matches) == 1:
             cur.execute(_STOCK_SQL, (str(matches[0]["product_id"]),))

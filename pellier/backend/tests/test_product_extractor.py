@@ -344,3 +344,18 @@ async def test_a_card_without_a_photo_takes_its_own_by_product_id():
     ])
 
     assert [p["image"] for p in products] == [catalog["543"], catalog["549"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("reply", "kept"), [
+    ("My suggestion: the Hadley Linen Shirt at $68.", "My suggestion: the Hadley Linen Shirt at $68."),
+    ("Suggestion: start with the vase.", "Suggestion: start with the vase."),
+    ('Start with the vase.\n\nSuggestions:\n- "Show me bowls"\n- "Under $50"', "Start with the vase."),
+    ("Start with the vase.\nSuggestions:", "Start with the vase."),
+    ("Start with the vase.\n\n**Suggestions:**\n- a", "Start with the vase."),
+    ("Start with the vase.\n\n## Suggestions:\r\n- a", "Start with the vase."),
+])
+async def test_only_a_suggestions_heading_is_cut_from_the_answer(reply, kept):
+    service = EnhancedChatService.__new__(EnhancedChatService)
+    parsed = await service._parse_agent_response(reply, "a shirt", has_tool_products=False)
+    assert parsed["text"] == kept

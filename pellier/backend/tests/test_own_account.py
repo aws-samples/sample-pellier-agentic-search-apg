@@ -780,6 +780,11 @@ AGENTCORE_RESOURCES = {
             "Rt",
             AGENTCORE_ARN + "runtime/pellier_orchestrator-id1",
         ),
+        _resource(
+            "AWS::BedrockAgentCore::Runtime",
+            "OperatorRt",
+            AGENTCORE_ARN + "runtime/pellier_operator-id2",
+        ),
     ]
 }
 
@@ -1559,3 +1564,52 @@ def test_a_record_for_another_region_or_suffix_is_not_used() -> None:
     code, lines = _run(mod, argv, wrong_suffix)
     assert code == 2 and "deployment suffix" in lines[-1], lines
     assert _writes(wrong_suffix) == []
+
+
+def test_teardown_deletes_both_runtimes_log_groups() -> None:
+    mod = _load()
+    clients = _teardown_clients(mod)
+    code, lines = _run(mod, ["teardown", "--region", "us-east-1"], clients)
+    assert code == 0, lines
+    deleted = clients.logs.args("delete_log_group", "logGroupName")
+    for runtime in ("pellier_orchestrator-id1", "pellier_operator-id2"):
+        assert f"/aws/bedrock-agentcore/runtimes/{runtime}-DEFAULT" in deleted
+
+
+def test_teardown_asks_a_running_box_even_without_an_agentcore_stack() -> None:
+    """The provisioner changes the account-wide settings before CDK creates its stack."""
+    mod = _load()
+    clients = _teardown_clients(mod, agentcore=False)
+    code, lines = _run(mod, ["teardown", "--region", "us-east-1"], clients)
+    assert code == 0, lines
+    assert "teardown_agentcore_observability.py" in (
+        clients.ssm.calls[0][1]["Parameters"]["commands"][0])
+
+    failed = _teardown_clients(mod, agentcore=False, box_exit=1, box_output="throttled")
+    code, _lines = _run(mod, ["teardown", "--region", "us-east-1"], failed)
+    assert code != 0 and failed.cloudformation.args("delete_stack", "StackName") == []
+
+
+def test_teardown_goes_on_when_a_box_without_a_stack_recorded_no_change() -> None:
+    mod = _load()
+    clients = _teardown_clients(mod, agentcore=False, box_exit=3, box_output="PELLIER_RECEIPT_MISSING")
+    code, lines = _run(mod, ["teardown", "--region", "us-east-1"], clients)
+    assert code == 0, lines
+    assert clients.cloudformation.args("delete_stack", "StackName") == ["pellier-governed"]
+
+
+@pytest.mark.parametrize("agentcore", [True, False])
+def test_a_key_an_account_wide_group_still_uses_is_never_scheduled(agentcore: bool) -> None:
+    """Deleting it would stop every trace in the account's Region from being stored."""
+    mod = _load()
+    clients = _teardown_clients(
+        mod, agentcore=agentcore, instance="running" if agentcore else "stopped")
+    clients.logs.answers["describe_log_groups"] = lambda kw: {"logGroups": [
+        {"logGroupName": kw["logGroupNamePrefix"], "kmsKeyId": KMS_ARN}]
+        if kw["logGroupNamePrefix"] == "aws/spans" else []}
+    argv = ["teardown", "--region", "us-east-1", "--schedule-kms-key-deletion", "7"]
+    code, lines = _run(mod, argv, clients)
+    assert code == 0, lines
+    assert "schedule_key_deletion" not in clients.kms.names()
+    assert f"KMS key {KMS_ARN} stays: the account-wide log group aws/spans still uses it" in (
+        "\n".join(lines))

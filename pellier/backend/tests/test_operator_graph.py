@@ -165,6 +165,15 @@ class _FakeAgent:
         return _NodeResult(self.outputs.get(self.name, ""), 7)
 
 
+@dataclass
+class _NamedTool:
+    tool_name: str
+    call: Any
+
+    def __call__(self, **kwargs: Any) -> str:
+        return self.call(**kwargs)
+
+
 class _FakeGraph:
     def __init__(self, nodes: List[tuple[Any, str]], *, fail: bool = False) -> None:
         self.nodes = nodes
@@ -610,6 +619,52 @@ def test_a_failed_proposal_leaves_the_requests_open(graph_runtime, order_ids) ->
     result = _investigate(run, events)
     assert result.status == "complete" and result.proposal is None
     assert run.answered == [], "no proposal and no finding: the request stays open"
+    assert _advisor_step(events)["status"] == "failed"
+
+
+@pytest.mark.parametrize("rail", ["in-process", "gateway"])
+def test_a_proposal_that_raised_leaves_the_requests_open(graph_runtime, monkeypatch, rail) -> None:
+    """The tool never answered, so nothing was found: the shopper's request must stay open."""
+    def unavailable(*_args: Any, **_kwargs: Any) -> Dict[str, Any]:
+        raise RuntimeError("proposal unavailable")
+
+    raised: List[str] = []
+    real_tools = GRAPH._advisor_tools
+
+    def surviving_tools(case: Any) -> list:
+        # Strands turns a tool's exception into an error result and the graph goes on.
+        propose = real_tools(case)[0]
+
+        def call(**kwargs: Any) -> str:
+            try:
+                return propose(**kwargs)
+            except RuntimeError as exc:
+                raised.append(str(exc))
+                return f"Error: {exc}"
+
+        return [_NamedTool("propose_store_credit", call)]
+
+    monkeypatch.setattr(GRAPH, "_advisor_tools", surviving_tools)
+    run = _Run()
+    finished: List[str] = []
+    call_tool = None
+    if rail == "gateway":
+        def call_tool(name: str, _args: Dict[str, Any]) -> Dict[str, Any]:
+            if name == "propose_store_credit":
+                unavailable()
+            if name == "finish_investigation":
+                finished.append(name)
+                return {"status": "success", "answered_ids": [3]}
+            return {"status": "success", "customer_id": "CUST-JESSICA"}
+    else:
+        monkeypatch.setattr(GRAPH, "propose_credit", unavailable)
+    events: List[Dict[str, Any]] = []
+    result = GRAPH.run_investigation(
+        run=run, run_customer=run, customer_id="CUST-JESSICA", customer_name="Jessica Nakamura",
+        operator_sub="sub-nadia", turn_id="turn-" + "a" * 32, emit=events.append, call_tool=call_tool,
+    )
+    assert raised == ["proposal unavailable"] and result.facts and result.proposal is None
+    assert run.answered == [] and finished == []
     assert _advisor_step(events)["status"] == "failed"
 
 

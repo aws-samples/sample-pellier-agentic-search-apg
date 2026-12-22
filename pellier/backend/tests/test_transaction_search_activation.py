@@ -136,3 +136,92 @@ def test_active_destination_does_not_wait_or_restart_activation(activation):
     assert clock.now == 0
     assert clock.sleeps == []
     assert xray.updates == []
+
+
+def test_a_second_run_keeps_what_the_first_run_must_restore(activation, monkeypatch, tmp_path):
+    """A rerun reads the first run's own changes; cleanup must still go back past both."""
+    provisioner, _clock, _xray = activation
+    path = Path(__file__).resolve().parents[3] / "scripts/teardown_agentcore_observability.py"
+    spec = importlib.util.spec_from_file_location("rerun_teardown", path)
+    teardown = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(teardown)
+    account, key = "123456789012", "arn:aws:kms:us-east-1:123456789012:key/" + "a" * 8 + "-1111-1111-1111-" + "b" * 12
+    groups: dict = {}
+    policies: dict = {}
+    state = {"destination": "XRay", "percentage": 5}
+
+    class Logs:
+        class exceptions:
+            class ResourceAlreadyExistsException(Exception):
+                pass
+
+        def get_paginator(self, _name):
+            class Pages:
+                def paginate(self, logGroupNamePrefix):
+                    yield {"logGroups": [dict(g) for n, g in groups.items()
+                                         if n.startswith(logGroupNamePrefix)]}
+            return Pages()
+
+        def create_log_group(self, logGroupName, kmsKeyId=None):
+            groups[logGroupName] = {"logGroupName": logGroupName, "kmsKeyId": kmsKeyId}
+
+        def put_retention_policy(self, logGroupName, retentionInDays):
+            groups[logGroupName]["retentionInDays"] = retentionInDays
+
+        def associate_kms_key(self, logGroupName, kmsKeyId):
+            groups[logGroupName]["kmsKeyId"] = kmsKeyId
+
+        def describe_resource_policies(self, **_kwargs):
+            return {"resourcePolicies": [{"policyName": n, "policyDocument": d}
+                                         for n, d in policies.items()]}
+
+        def put_resource_policy(self, policyName, policyDocument):
+            policies[policyName] = policyDocument
+
+    class XRay:
+        def get_trace_segment_destination(self):
+            return {"Destination": state["destination"], "Status": "ACTIVE"}
+
+        def update_trace_segment_destination(self, Destination):
+            state["destination"] = Destination
+            groups.setdefault("aws/spans", {"logGroupName": "aws/spans"})
+
+        def get_indexing_rules(self, **_kwargs):
+            return {"IndexingRules": [{"Name": "Default", "Rule": {
+                "Probabilistic": {"DesiredSamplingPercentage": state["percentage"]}}}]}
+
+        def update_indexing_rule(self, Name, Rule):
+            state["percentage"] = Rule["Probabilistic"]["DesiredSamplingPercentage"]
+
+    monkeypatch.setattr(provisioner.boto3, "client",
+                        lambda service, **_kwargs: {"logs": Logs(), "xray": XRay()}[service])
+    monkeypatch.setattr(provisioner, "SAVED_FULL_RECEIPT", tmp_path / "absent.json")
+    receipt = tmp_path / "receipt.json"
+
+    def run() -> list:
+        earlier = provisioner._earlier_observability(receipt, "us-east-1")
+        search: dict = {}
+        traces = provisioner._ensure_trace_log_groups(
+            region="us-east-1", kms_key_arn=key, retention_days=30,
+            activate_transaction_search=lambda: search.update(provisioner._configure_transaction_search(
+                region="us-east-1", account_id=account, partition="aws")))
+        observability = {"trace_log_groups": traces, "transaction_search": search}
+        provisioner._carry_first_cleanup(observability, earlier)
+        result = {"region": "us-east-1", "account_id": account, "observability": observability}
+        provisioner._write_result(receipt, result)
+        return teardown.cleanup_plan(result)
+
+    first = run()
+    assert {step["operation"] for step in first} >= {
+        "restore_indexing_rule", "restore_trace_segment_destination",
+        "delete_resource_policy", "delete_log_group", "restore_log_group_kms"}
+    assert run() == first
+    assert run() == first, "and a third run"
+    # A run that fails before it records anything: its receipt still restores, and so does the next.
+    earlier = provisioner._earlier_observability(receipt, "us-east-1")
+    failed = {"region": "us-east-1", "account_id": account, "observability": {}}
+    provisioner._keep_earlier_records(failed, earlier)
+    provisioner._write_result(receipt, failed)
+    assert teardown.cleanup_plan(failed) == first
+    assert run() == first
+    assert provisioner._earlier_observability(receipt, "us-west-2") == {}

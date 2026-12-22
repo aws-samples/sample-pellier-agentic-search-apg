@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import pathlib
 import sys
 from dataclasses import dataclass, field
@@ -270,9 +271,18 @@ def render_rule(text: str, gateway_arn: str = LOCAL_GATEWAY_ARN) -> str:
     return text.replace(GATEWAY_ARN_PLACEHOLDER, gateway_arn)
 
 
+# A quoted string, kept whole, or a comment to the end of the line.
+_STRING_OR_COMMENT = re.compile(r'("(?:\\.|[^"\\])*")|//.*')
+
+
 def cedar_code(text: str) -> str:
-    """The policy without its whole-line ``//`` comments, which may quote ``unless``."""
-    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//"))
+    """The policy without its ``//`` comments, which may quote ``unless``; a ``//`` in a string stays."""
+    lines = []
+    for line in text.splitlines():
+        code = _STRING_OR_COMMENT.sub(lambda found: found.group(1) or "", line)
+        if code.strip() or not line.strip():
+            lines.append(line if code == line else code.rstrip())
+    return "\n".join(lines)
 
 
 def _split_unless(text: str) -> Tuple[str, str]:

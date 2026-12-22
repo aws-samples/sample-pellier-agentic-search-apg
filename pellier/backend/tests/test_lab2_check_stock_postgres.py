@@ -212,3 +212,24 @@ def test_a_passing_case_shows_what_the_function_returns_not_a_blank(fresh_db) ->
                      "several: Linen shirt": ("3 rows", "3 rows"),
                      "sold out: Quilted Silk Vest": ("0 units", "0 units"),
                      "in stock: Hadley Linen Shirt": ("20 units", "20 units")}
+
+
+def test_a_piece_named_in_full_is_that_piece(fresh_db) -> None:  # noqa: F811
+    """A size variant's name holds every word of its siblings' names ("S" is in "Sage"),
+    so without this rule its stock could never be asked for."""
+    spec = importlib.util.spec_from_file_location("lab2_check_named", REPO / "scripts" / "lab2_check.py")
+    check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(check)
+    with psycopg.connect(
+        host=str(fresh_db.socket), user="postgres", dbname="postgres", row_factory=dict_row,
+    ) as conn:
+        names = [row["name"] for row in conn.execute(
+            "SELECT name FROM pellier.product_catalog WHERE NULLIF(btrim(\"imgUrl\"), '') IS NOT NULL "
+            "GROUP BY name HAVING count(*) = 1 AND name ~ ', [SML]$' ORDER BY name").fetchall()]
+        assert len(names) > 50
+        for name in (*names, f"  {names[0].upper()} "):
+            rows = conn.execute("SELECT * FROM pellier.check_stock(%s)", (name,)).fetchall()
+            assert [row["name"].lower() for row in rows] == [name.strip().lower()]
+            assert rows[0]["total_units"] is not None
+            assert [m["name"] for m in check.catalog_answer(conn, name)["matches"]] == [rows[0]["name"]]
+        assert len(conn.execute("SELECT * FROM pellier.check_stock('Linen shirt')").fetchall()) > 1

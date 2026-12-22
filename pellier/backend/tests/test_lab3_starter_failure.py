@@ -16,6 +16,7 @@ replaced, by fakes that list the variant's published tools and call one tool.
 from __future__ import annotations
 
 import importlib
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -64,6 +65,11 @@ class _FakeMcpClient:
         self.stopped = True
 
 
+CREDIT_ASK = "Two items went back and I would like store credit."
+HANDOFF = {"type": "escalation", "status": "handed_off", "reason": "Two items went back.",
+           "customer_id": THEO, "credit_request_status": "request_opened", "request_id": 44}
+
+
 class _FakeAgent:
     """Records what it was built with; asks for Jessica's tickets when it can."""
 
@@ -79,6 +85,13 @@ class _FakeAgent:
         self.hooks.append(hook)
 
     def __call__(self, prompt: str) -> str:
+        if prompt == CREDIT_ASK:
+            tool_use = {"toolUseId": "call-9", "name": f"{TARGET}___ask_a_person",
+                        "input": {"reason": "Two items went back.", "credit_request": True}}
+            self.hooks[0](SimpleNamespace(tool_use=tool_use, cancel_tool=None))
+            self.hooks[1](SimpleNamespace(tool_use=tool_use, exception=None, result={
+                "status": "success", "content": [{"text": json.dumps(HANDOFF)}]}))
+            return "I've passed this to a person."
         if "get_tickets" not in self.tool_names:
             return "I can't look up support tickets here. I can hand this to a person."
         tool_use = {"toolUseId": "call-1", "name": f"{TARGET}___get_tickets",
@@ -329,3 +342,11 @@ def test_the_tickets_finding_is_unchecked_when_the_forged_call_cannot_run(monkey
     finding = lab3.tickets_finding(THEO_READS, BUILD)
     assert finding.state == lab3.check.COULD_NOT_CHECK
     assert "ModuleNotFoundError: strands.vended_plugins" in finding.evidence[0]
+
+
+def test_the_managed_dispatcher_keeps_the_whole_handoff_for_the_apps_card(managed_support) -> None:
+    dispatcher, _agent, _answer = managed_support(lab_variants.STARTER, CREDIT_ASK)
+    assert dispatcher.last_handoff == HANDOFF and dispatcher.last_products == []
+
+    dispatcher, _agent, _answer = managed_support(lab_variants.STARTER, RETURNS_QUESTION)
+    assert dispatcher.last_handoff is None

@@ -649,7 +649,11 @@ async def get_review(
         raise HTTPException(status_code=404, detail=f"Unknown review: {review_id}")
 
     record = await _execution_record(ge, row, db)
-    hydrated = await rv.hydrate_review(db, row)
+    try:
+        hydrated = await rv.hydrate_review(db, row)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("Operator review evidence query failed for %s: %s", review_id, exc)
+        raise HTTPException(status_code=503, detail="review_unavailable") from exc
     customer = hydrated.get("customer") or {}
     customer_id = str(row.get("customer_id") or "")
     return {

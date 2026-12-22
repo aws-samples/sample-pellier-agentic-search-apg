@@ -49,7 +49,9 @@ class BoundOperatorTools:
                 if isinstance(value, dict):
                     if value.get("customer_id") != self.identity.customer_id:
                         raise ValueError("operator_case_mismatch")
-                    if value.get("status") == "error":
+                    # A refused proposal is an answer: it names the received orders,
+                    # and the Advisor calls again with them.
+                    if value.get("status") == "error" and name != "propose_store_credit":
                         raise RuntimeError("operator_tool_failed")
                     return value
         raise RuntimeError("operator_gateway_invalid_result")

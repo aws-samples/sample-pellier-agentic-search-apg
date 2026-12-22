@@ -28,6 +28,21 @@ describe('CartProvider across shoppers', () => {
     expect(JSON.parse(localStorage.getItem('pellier-cart') ?? '[]')).toEqual([])
   })
 
+  it('keeps the bag through a first sign-in and the reload after it', () => {
+    persona = null
+    const first = renderHook(() => useCart(), { wrapper: CartProvider })
+    act(() => first.result.current.addToCart(MUG))
+    localStorage.setItem('pellier-session-id', 'session-anna')
+    persona = { id: 'anna' }
+    first.rerender()
+    expect(first.result.current.items).toHaveLength(1)
+    first.unmount()
+
+    persona = null // a reload mounts before the shopper is restored
+    const reloaded = renderHook(() => useCart(), { wrapper: CartProvider })
+    expect(reloaded.result.current.items).toHaveLength(1)
+  })
+
   it('empties the bag when the shopper signs out, so a guest never carries it', () => {
     const { result, rerender } = renderHook(() => useCart(), { wrapper: CartProvider })
     act(() => result.current.addToCart(MUG))

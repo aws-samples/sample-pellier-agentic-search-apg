@@ -1097,6 +1097,31 @@ describe('the investigation status after a decision', () => {
 })
 
 describe('the review a client record follows', () => {
+  it('says when the review cannot be read, and reads it again on request', async () => {
+    const { OperatorApiError } = await vi.importActual<typeof import('../services/operator')>('../services/operator')
+    api.fetchClientRecord.mockResolvedValue({ ...RECORD, reviews: [APPROVED_REVIEW] })
+    api.fetchReview.mockRejectedValueOnce(new OperatorApiError('review_unavailable', 503))
+    renderAt('/operator/clients/CUST-JESSICA', <ClientRecord />)
+    const failed = await screen.findByTestId('operator-investigation-review-error')
+    expect(failed).toHaveTextContent('The review for this client could not be read.')
+    api.fetchReview.mockResolvedValue(detail(APPROVED_REVIEW))
+    fireEvent.click(within(failed).getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByTestId('operator-review-execute')).toBeInTheDocument()
+    expect(screen.queryByTestId('operator-investigation-review-error')).toBeNull()
+  })
+
+  it('re-reads the record after a denied credit, which changes no decision and no credit', async () => {
+    api.fetchClientRecord.mockResolvedValue({ ...RECORD, reviews: [APPROVED_REVIEW] })
+    api.fetchReview.mockResolvedValue(detail(APPROVED_REVIEW))
+    renderAt('/operator/clients/CUST-JESSICA', <ClientRecord />)
+    const execute = await screen.findByTestId('operator-review-execute')
+    await waitFor(() => expect(api.fetchClientRecord.mock.calls.length).toBeGreaterThan(1))
+    const before = api.fetchClientRecord.mock.calls.length
+    api.fetchReview.mockResolvedValue(detail(DENIED_ON_RELOAD))
+    fireEvent.click(execute)
+    await waitFor(() => expect(api.fetchClientRecord.mock.calls.length).toBeGreaterThan(before))
+  })
+
   it('skips the Lab 4 probe while a real review exists', async () => {
     const { activeReview } = await import('./surfaces/ClientRecord')
     const { PROBE_REVIEW, EXECUTED_REVIEW, PENDING_REVIEW } = await import('./fixtures')

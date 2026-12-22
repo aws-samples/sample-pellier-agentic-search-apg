@@ -133,7 +133,7 @@ interface HomeGridProps {
 
 export default function HomeGrid({ ask, suggestions }: HomeGridProps = {}) {
   const { prefsVersion } = useAuth()
-  const { persona } = usePersona()
+  const { persona, lastTransition } = usePersona()
   const [params, setParams] = useSearchParams()
   const page = pageFrom(params)
   // The persona names its own catalog grouping; signed out is the neutral edit.
@@ -144,16 +144,20 @@ export default function HomeGrid({ ask, suggestions }: HomeGridProps = {}) {
   const headingRef = useRef<HTMLHeadingElement | null>(null)
   const followed = useRef<number | null>(null)
   const shownEdit = useRef(edit)
+  const hadPersona = useRef(persona !== null)
 
   const toFirstPage = () => setParams(current => withPage(current, 1), { replace: true })
   const { load, extent } = useCatalogPage(edit, page, revision, toFirstPage)
 
-  // A new shopper starts on page 1 of their own edit.
+  // A new shopper starts on page 1 of their own edit. A reload restores the same shopper a
+  // moment after the page mounts, with no sign-in behind it, and keeps the page in the address.
   useEffect(() => {
+    const restored = !hadPersona.current && persona !== null && lastTransition === null
+    hadPersona.current = persona !== null
     if (shownEdit.current === edit) return
     shownEdit.current = edit
-    if (params.has('page')) toFirstPage()
-  }, [edit])
+    if (params.has('page') && !restored) toFirstPage()
+  }, [edit, persona])
 
   // A followed page link lands at the top of the grid, with focus on its heading.
   useEffect(() => {

@@ -95,11 +95,23 @@ _VOCABULARY = frozenset(KNOWN_TAGS) | frozenset(KNOWN_MATERIALS)
 _CLAUSE_BREAK = re.compile(r"[.,;:!?]")
 _NEGATION_WORDS = frozenset({"not", "never"})
 _NEGATION_REACH = 3
+# "I don't want you to ignore it" negates the verb as "I don't want to" does.
+_ASKED_OF_PELLIER = re.compile(r"\bwant (?:you|pellier) to\b", re.I)
+# "Actually, candles are fine now": words before the value that change nothing.
+_LEADING_FILLER = frozenset({
+    "actually", "also", "and", "but", "hey", "now", "oh", "ok", "okay", "so", "well", "yes",
+})
+
+
+def _straight(text: str) -> str:
+    """The text with phone and word-processor apostrophes as the plain one, same length."""
+    return text.replace("\u2019", "'")
 
 
 def _negated(text: str, start: int) -> bool:
     """Whether a negation sits within a few words before ``start`` in its clause."""
-    clause = _CLAUSE_BREAK.split(text[:start])[-1]
+    clause = _CLAUSE_BREAK.split(_straight(text[:start]))[-1]
+    clause = _ASKED_OF_PELLIER.sub("want to", clause)
     words = [word.lower().strip("\"'()") for word in clause.split()[-_NEGATION_REACH:]]
     return any(word in _NEGATION_WORDS or word.endswith("n't") for word in words)
 
@@ -216,7 +228,7 @@ def forget_session(session_id: Optional[str]) -> None:
 
 def explicit_resets(message: str) -> set[str]:
     """The limits the shopper's words release: named kinds, or excluded values."""
-    text = str(message or "")
+    text = _straight(str(message or ""))
     lifted: set[str] = set()
     for kind, pattern in _RESET_PATTERNS:
         if any(not _negated(text, match.start()) for match in pattern.finditer(text)):
@@ -224,7 +236,10 @@ def explicit_resets(message: str) -> set[str]:
     for match in _ALLOW_AGAIN.finditer(text):
         if _negated(text, match.start()):
             continue
-        phrase = match.group(1).strip().lower()
+        words = match.group(1).lower().split()
+        while words and words[0] in _LEADING_FILLER:
+            words.pop(0)
+        phrase = " ".join(words)
         for candidate in (phrase, phrase[:-1] if phrase.endswith("s") else phrase):
             if candidate in _VOCABULARY:
                 lifted.add(candidate)
@@ -348,6 +363,9 @@ def turn_requirements(read: Any) -> Tuple[Optional[Dict[str, Any]], List[str]]:
     if scope.reading is None:
         before = active(scope.session_id, scope.principal)
         reading = read() or {}
+        if reading.get("extraction_status") == "extraction_failed" and reading.get("price_max_usd") is None:
+            # The model read nothing; a ceiling the words state outright still holds.
+            reading = {**reading, **_words_reading(scope.message)}
         merged, carried = merge(reading, before=before, message=scope.message)
         stated = {
             str(value).lower() for value in (reading.get("exclusions") or []) if isinstance(value, str)
@@ -405,10 +423,29 @@ _LIMIT_AFTER = re.compile(
 )
 
 
+# "Within 3 days", "up to 8 people", "under 12 inches": a count or a size, not a price.
+_UNIT_AFTER = re.compile(
+    r"\s*(?:(?:-|\u2013|to)\s*\d+)?[\s-]*(?:[\u2033%]|\"(?=\s*(?:tall|wide|long|deep|high)\b)|(?:business\s+|working\s+)?"
+    r"(?:minutes?|mins?|hours?|hrs?|days?|nights?|weeks?|months?|years?|[ap]m(?!\s+i\b)"
+    r"|people|persons?|guests?|adults?|kids?|items?|pieces?|pcs|products?|options?|things"
+    r"|inch(?:es)?|feet|foot|ft|yards?|cm|mm|met(?:er|re)s?|miles?|km"
+    r"|lbs?|ounces?|oz|grams?|kg|ml|lit(?:er|re)s?|stars?|percent)\b)",
+    re.I,
+)
+# "Nothing under $100", "no less than $150": a floor, not a ceiling. "Why not under $50?"
+# and "Is there nothing under $50?" ask for one.
+_FLOOR_BEFORE = re.compile(r"(?<!why )(?<!there )\b(?:no|not|nothing|never|\w+n't)\s+(?:be\s+|go\s+)?$", re.I)
+
+
 def _stated_limits(text: str) -> List[float]:
     limits: List[float] = []
+    text = _straight(text)
     for pattern in (_LIMIT_BEFORE, _LIMIT_AFTER):
-        for digits, thousands in pattern.findall(text):
+        for match in pattern.finditer(text):
+            digits, thousands = match.groups()
+            counted = "$" not in match.group(0) and _UNIT_AFTER.match(text, match.end())
+            if counted or _FLOOR_BEFORE.search(text[:match.start()]):
+                continue
             amount = float(digits.replace(",", ""))
             limits.append(amount * 1000 if thousands else amount)
     return limits
@@ -555,6 +592,18 @@ def remember_turn() -> None:
     if scope is None:
         return
     remember(scope.session_id, _turn_reading(scope), principal=scope.principal)
+
+
+def remember_managed_turn() -> None:
+    """``remember_turn`` for the Runtime, once its agent answered.
+
+    A turn with no catalog tool changes the limits a warm Runtime holds. A session this
+    process does not hold stays absent, so the next search rebuilds it from the history
+    with the extractor, which also reads the exclusions and stock the words alone do not.
+    """
+    scope = _turn.get()
+    if scope is not None and _key(scope.principal, scope.session_id or "") in _by_session:
+        remember_turn()
 
 
 def managed_turn_requirements() -> Dict[str, Any]:

@@ -13,10 +13,11 @@ import HomeGrid from './HomeGrid'
 
 const personaState = vi.hoisted(() => ({
   persona: null as null | { id: string; edit: string; display_name: string },
+  lastTransition: null as null | { kind: string },
 }))
 
 vi.mock('../contexts/PersonaContext', () => ({
-  usePersona: () => ({ persona: personaState.persona }),
+  usePersona: () => ({ persona: personaState.persona, lastTransition: personaState.lastTransition }),
 }))
 vi.mock('../contexts/AuthContext', () => ({
   useAuth: () => ({ prefsVersion: 0 }),
@@ -102,6 +103,7 @@ describe('the home grid, page by page', () => {
   beforeEach(() => {
     reads = []
     personaState.persona = null
+    personaState.lastTransition = null
     scrolled = vi.fn()
     Element.prototype.scrollIntoView = scrolled
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => serveCatalog(input)))
@@ -228,10 +230,22 @@ describe('the home grid, page by page', () => {
     const view = renderAt('/?page=4')
     await showsPage('37–48 of 100')
     personaState.persona = ANNA
+    personaState.lastTransition = { kind: 'sign-in' }
     act(() => view.rerender(tree('/?page=4')))
     await waitFor(() => expect(location).toBe('/'))
     await showsPage('1–12 of 100')
     expect(screen.getByTestId('home-grid-title')).toHaveTextContent("Anna's edit")
+  })
+
+  it('keeps the page in the address when a reload restores the same shopper', async () => {
+    const view = renderAt('/?page=4')
+    await showsPage('37–48 of 100')
+    personaState.persona = ANNA
+    act(() => view.rerender(tree('/?page=4')))
+    await waitFor(() => expect(reads.at(-1)?.searchParams.get('persona')).toBe('anna'))
+    await showsPage('37–48 of 100')
+    expect(location).toBe('/?page=4')
+    expect(reads.at(-1)?.searchParams.get('page')).toBe('4')
   })
 
   it('says the collection is unavailable when a page cannot be read, and reads it again on request', async () => {

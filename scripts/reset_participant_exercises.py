@@ -296,7 +296,7 @@ def restore_lab(
 ) -> list[str]:
     """Restore one lab's files (every lab's when None); return the exercise ids restored.
 
-    ``keep_edits`` moves every edited task file out of the workspace first (a lab reset
+    ``keep_edits`` moves every edited task file out of the workspace first (every reset
     sets it); the ``.bak`` copies apply steps left beside the links move with them.
 
     Raises:
@@ -392,7 +392,7 @@ def main() -> int:
                 return 1
             return 0
 
-        restore_lab(repo, args.lab)
+        restore_lab(repo, args.lab, keep_edits=True)
         return 0
     except (FileNotFoundError, ValueError, RuntimeError) as exc:
         print(f"participant task file reset failed: {exc}", file=sys.stderr)

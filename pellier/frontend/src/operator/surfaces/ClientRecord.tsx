@@ -88,13 +88,12 @@ const ClientRecordPage: React.FC = () => {
   useTourChapter('desk', Boolean(record) && !error)
 
   // A decision or an execution changes the credits and the review the record
-  // shows, so the record is re-read when the review's own read completes.
-  const reviewVersion = review.detail?.review.humanState ?? ''
-  const executed = review.detail?.record?.creditRows ?? 0
+  // shows, so the record is re-read when the review's own read completes. Every
+  // read counts: a denied or failed credit leaves the decision and the credits as they were.
   useEffect(() => {
-    if (!reviewVersion) return
+    if (!review.detail) return
     setRetry(value => value + 1)
-  }, [reviewVersion, executed])
+  }, [review.detail])
 
   const start = useCallback(() => {
     // The investigation opens a review and answers the client's request, so

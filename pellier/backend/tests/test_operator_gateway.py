@@ -56,6 +56,22 @@ def test_gateway_error_is_not_an_empty_case():
         bound(Denied())("get_orders", {})
 
 
+def test_a_refused_proposal_reaches_the_advisor_with_the_order_numbers():
+    """The Advisor's prompt sends an empty list to learn the numbers, then calls again."""
+    client = Client()
+    client.result.update(status="error", message="No order ids were named.",
+                         returned_order_ids=[301, 302], proposal=None)
+    answer = bound(client)("propose_store_credit", {"order_ids": [], "reason": "Two items went back."})
+    assert answer["status"] == "error" and answer["returned_order_ids"] == [301, 302]
+
+
+def test_a_read_that_reports_an_error_is_a_failed_read():
+    client = Client()
+    client.result["status"] = "error"
+    with pytest.raises(RuntimeError, match="operator_tool_failed"):
+        bound(client)("get_orders", {})
+
+
 def test_cedar_staff_scope_and_actor_binding_for_every_operator_tool():
     import sys
     from pathlib import Path

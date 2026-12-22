@@ -8,8 +8,14 @@ export function useQueueResource(enabled = true) {
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null)
   const active = useRef(false)
   const inFlight = useRef(false)
+  const again = useRef(false)
   const refresh = useCallback(async () => {
-    if (!enabled || !active.current || inFlight.current) return
+    if (!enabled || !active.current) return
+    if (inFlight.current) {
+      // The read under way may predate what this caller just changed: read once more after it.
+      again.current = true
+      return
+    }
     inFlight.current = true
     setRefreshing(true)
     try {
@@ -25,6 +31,10 @@ export function useQueueResource(enabled = true) {
     } finally {
       inFlight.current = false
       if (active.current) setRefreshing(false)
+      if (again.current) {
+        again.current = false
+        void refresh()
+      }
     }
   }, [enabled])
   useEffect(() => {

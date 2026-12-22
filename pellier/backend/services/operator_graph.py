@@ -850,6 +850,8 @@ def _advisor_tools(case: _Case) -> list:
                 an empty list when the brief does not give them.
             reason: One sentence a staff member would recognize, on why.
         """
+        # Until the tool answers, this attempt failed: a call that raises is no finding.
+        case.advisor_outcome = "error"
         if case.call_tool:
             result = dict(case.call_tool("propose_store_credit", {"order_ids": order_ids, "reason": reason}))
             proposal = result.pop("proposal", None)

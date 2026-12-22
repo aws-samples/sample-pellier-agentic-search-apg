@@ -1450,6 +1450,9 @@ def run_search_plan(
     """
     limit = max(1, int(limit))
     pool_k = resolve_rerank_pool_k(config)
+    # A reranked pass returns at most its pool, so a larger limit is not a short pass.
+    unranked = plan.retrieval_strategy in (STRATEGY_VECTOR, STRATEGY_HYBRID)
+    enough = limit if unranked else min(limit, pool_k)
     stages: List[SearchStage] = []
 
     started = time.perf_counter()
@@ -1467,7 +1470,7 @@ def run_search_plan(
 
     def replaced_by_later_rung(position: int) -> Callable[[int], bool]:
         def is_replaced(candidate_count: int) -> bool:
-            return relax and candidate_count < limit and position < len(ladder()) - 1
+            return relax and candidate_count < enough and position < len(ladder()) - 1
         return is_replaced
 
     def run_rung(rung: Any, position: int) -> SearchExecution:
@@ -1493,9 +1496,9 @@ def run_search_plan(
     # A complete strict result needs no fallback, so the Lab 1 fallback runs
     # only for a request the first pass could not fill.
     execution = run_rung(plan, 0)
-    if relax and len(execution.returned) < limit:
+    if relax and len(execution.returned) < enough:
         for position, rung in enumerate(ladder()[1:], start=1):
-            if len(execution.returned) >= limit:
+            if len(execution.returned) >= enough:
                 break
             execution = run_rung(rung, position)
     execution.attempts = attempts

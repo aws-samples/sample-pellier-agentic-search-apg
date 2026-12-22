@@ -250,6 +250,7 @@ def agent_calls(monkeypatch: pytest.MonkeyPatch) -> List[Dict[str, Any]]:
         history: Optional[List[Dict[str, Any]]] = None,
         customer_id: Optional[str] = None,
         principal_username: Optional[str] = None,
+        turn_id: Optional[str] = None,
     ) -> str:
         calls.append(
             {
@@ -260,6 +261,7 @@ def agent_calls(monkeypatch: pytest.MonkeyPatch) -> List[Dict[str, Any]]:
                 "history": history,
                 "customer_id": customer_id,
                 "principal_username": principal_username,
+                "turn_id": turn_id,
             }
         )
         return f"stubbed response for '{message}' in {session_id}"
@@ -353,6 +355,8 @@ def test_chat_emits_session_then_chunk_then_done_events(
             # The token's sign-in name: in process, row-level security binds
             # it, so the customer's own reads see rows.
             "principal_username": "marco",
+            # The id the client was given is the one the turn's records carry.
+            "turn_id": session_event["data"]["turn_id"],
         }
     ]
 
@@ -374,6 +378,7 @@ def test_chat_done_event_surfaces_runtime_gateway_receipt(
         history: Optional[List[Dict[str, Any]]] = None,
         customer_id: Optional[str] = None,
         principal_username: Optional[str] = None,
+        turn_id: Optional[str] = None,
     ) -> str:
         assert user_id == "user-gateway"
         assert auth_token == token
@@ -567,6 +572,7 @@ def test_mid_stream_token_expiry_does_not_abort_the_stream(
         history: Optional[List[Dict[str, Any]]] = None,
         customer_id: Optional[str] = None,
         principal_username: Optional[str] = None,
+        turn_id: Optional[str] = None,
     ) -> str:
         agent_calls.append(
             {

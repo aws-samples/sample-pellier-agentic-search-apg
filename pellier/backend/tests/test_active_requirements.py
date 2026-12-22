@@ -602,3 +602,67 @@ def test_a_turn_without_a_search_keeps_every_other_requirement(message: str, pri
     kept = active_requirements.active("sess-ceiling")
     assert (kept.price_max_usd, kept.in_stock_only, kept.exclusions, kept.categories) == (
         price, True, ("candle",), ("kitchen",))
+
+
+@pytest.mark.parametrize(("message", "limits"), [
+    ("Can the Hadley shirt arrive within 3 days?", []),
+    ("can I return it within 30 days", []),
+    ("does it ship within 3-5 business days", []),
+    ("a table for up to 8 people", []),
+    ("a vase under 12 inches", []),
+    ("a shelf under 12-inch", []),
+    ("nothing under $100 please", []),
+    ("no less than $150", []),
+    ("it shouldn\u2019t be under $80", []),
+    ("under 100 in stock", [100.0]),
+    ("why not under $50?", [50.0]),
+    ("Why not keep it under $80?", [80.0]),
+    ("Is there nothing under $100?", [100.0]),
+    ("under 100 am I right", [100.0]),
+    ('a "gift under 100"', [100.0]),
+    ('a vase under 12" tall', []),
+    ("no more than $100", [100.0]),
+    ("keep it under $40. How many are in Brooklyn?", [40.0]),
+    ("arrives within 3 days, under $50", [50.0]),
+    ("up to $1,200", [1200.0]),
+    ("under 2k", [2000.0]),
+    ("$300 or less", [300.0]),
+])
+def test_only_a_price_written_as_a_ceiling_is_a_budget(message: str, limits: list) -> None:
+    assert active_requirements._stated_limits(message) == limits
+
+
+@pytest.mark.parametrize("message", [
+    "please don\u2019t ignore my budget",
+    "I don't want you to ignore my budget",
+    "I don\u2019t want you to ignore my budget",
+])
+def test_a_negated_release_keeps_the_budget_however_it_is_typed(message: str) -> None:
+    assert active_requirements.explicit_resets(message) == set()
+
+
+@pytest.mark.parametrize(("message", "lifted"), [
+    ("Actually candles are fine now", {"candle"}),
+    ("ok candles are fine", {"candle"}),
+    ("no candles are fine", set()),
+    ("I don't mind if you forget the budget", {"budget"}),
+    ("it's not a must so drop the budget", {"budget"}),
+    ("it doesn\u2019t have to be in stock", {"stock"}),
+])
+def test_a_value_is_allowed_again_after_a_leading_filler_word(message: str, lifted: set) -> None:
+    assert active_requirements.explicit_resets(message) == lifted
+
+
+def test_a_budget_survives_a_turn_the_extractor_could_not_read() -> None:
+    """The words state the ceiling outright, so it filters this search and the next one."""
+    failed = {"extraction_status": "extraction_failed", "soft_signal": "gifts"}
+    active_requirements.forget_session("sess-anna")
+    token = active_requirements.bind_turn(
+        session_id="sess-anna", message="gifts under $50", conversation_history=[])
+    try:
+        reading, _ = active_requirements.turn_requirements(lambda: dict(failed))
+        active_requirements.remember_turn()
+    finally:
+        active_requirements.reset_turn(token)
+    assert reading["price_max_usd"] == 50.0 and reading["extraction_status"] == "extraction_failed"
+    assert active_requirements.active("sess-anna").price_max_usd == 50.0

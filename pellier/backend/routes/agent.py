@@ -198,6 +198,7 @@ async def _stream_agent_response(
             user_id=context.user_id,
             auth_token=context.access_token,
             history=history,
+            turn_id=turn_id,
             customer_id=context.customer_id,
             principal_username=context.principal_username,
         )

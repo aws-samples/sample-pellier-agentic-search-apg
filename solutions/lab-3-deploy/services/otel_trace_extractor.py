@@ -245,8 +245,11 @@ def _summarize_usage(spans: Iterable[Any]) -> Dict[str, Any]:
     total_tokens = 0
     usage_span_count = 0
 
-    for span in spans:
-        attrs = dict(getattr(span, "attributes", None) or {})
+    # Strands repeats a turn's model usage on its invoke_agent span, so count the
+    # model calls and read the agent spans only when no call is captured.
+    recorded = [dict(getattr(span, "attributes", None) or {}) for span in spans]
+    calls = [attrs for attrs in recorded if attrs.get("gen_ai.operation.name") == "chat"]
+    for attrs in calls or recorded:
         prompt = _int_attr(
             attrs,
             "gen_ai.usage.prompt_tokens",

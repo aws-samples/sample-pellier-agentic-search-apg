@@ -116,6 +116,14 @@ const InvestigationSteps: React.FC<Props> = ({ investigation, review, onStart, h
         </p>
       ) : null}
 
+      {review?.error ? (
+        <p className="op-error" role="alert" data-testid="operator-investigation-review-error">
+          {review.detail
+            ? 'The review could not be read again, so this credit may be out of date.'
+            : 'The review for this client could not be read.'}{' '}
+          <button type="button" className="op-button op-button-quiet" onClick={() => void review.reload()}>Try again</button>
+        </p>
+      ) : null}
       {review?.detail ? <ProposedCreditCard controller={review} compact /> : null}
     </section>
   )

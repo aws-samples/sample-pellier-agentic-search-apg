@@ -99,6 +99,8 @@ class ManagedRuntimeResult:
     # the prompt, as it reported them; empty when it sent none.
     remembered: List[str] = field(default_factory=list)
     remembered_error: Optional[str] = None
+    # The handoff ask_a_person returned, for the contact card and the credit notice.
+    handoff: Optional[Dict[str, Any]] = None
 
 
 def _reported_skills(value: Any) -> List[Dict[str, Any]]:
@@ -596,6 +598,7 @@ async def run_agent_on_runtime_result(
         )
         products = parsed.get("products")
         tool_calls = parsed.get("tool_calls")
+        handoff = parsed.get("handoff")
         return ManagedRuntimeResult(
             response=str(parsed["response"]),
             products=(
@@ -619,6 +622,8 @@ async def run_agent_on_runtime_result(
             remembered=_reported_names(parsed.get("remembered")),
             remembered_error=("managed_memory_unavailable"
                               if parsed.get("remembered_error") else None),
+            handoff=(dict(handoff) if isinstance(handoff, dict)
+                     and handoff.get("type") == "escalation" else None),
         )
     except ManagedRuntimeError:
         raise

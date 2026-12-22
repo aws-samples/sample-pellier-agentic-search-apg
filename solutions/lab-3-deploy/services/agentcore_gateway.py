@@ -527,6 +527,17 @@ def _tool_result_values(result: Any) -> list[Any]:
     return values
 
 
+def _handoff_from(result: Any) -> Dict[str, Any] | None:
+    """The ``{"type": "escalation"}`` handoff a tool result carries, if it carries one."""
+    from services.turn_steps import parse_result
+
+    for value in _tool_result_values(result):
+        parsed = parse_result(value)
+        if parsed.get("type") == "escalation":
+            return parsed
+    return None
+
+
 def _finding_for(tool_name: str, result: Any, outcome: Any) -> str:
     """One plain line from the full tool result and how the call ended, by the shared template."""
     from services.turn_steps import finding_for, outcome_finding, parse_result
@@ -617,6 +628,9 @@ class ManagedGatewayDispatcher:
     last_products: list[dict[str, Any]] | None = None
     # The skills the routed agent's prompt carried, as the Runtime reports them.
     last_skills: list[Dict[str, Any]] | None = None
+    # The handoff ask_a_person returned this turn, whole: its fields are written by
+    # the store tool for the shopper's own contact card.
+    last_handoff: Dict[str, Any] | None = None
 
     def __call__(self, prompt: str) -> Any:
         from strands import Agent
@@ -693,6 +707,7 @@ class ManagedGatewayDispatcher:
             tool_events: list[Dict[str, Any]] = []
             products: list[dict[str, Any]] = []
             owned_products: list[dict[str, Any]] = []
+            self.last_handoff = None
             started_by_id: Dict[str, float] = {}
             scope_by_id: Dict[str, Dict[str, Any]] = {}
 
@@ -746,6 +761,8 @@ class ManagedGatewayDispatcher:
                                 order for order in value["orders"]
                                 if isinstance(order, dict)
                             )
+                if tool_name == "ask_a_person" and self.last_handoff is None:
+                    self.last_handoff = _handoff_from(event.result)
                 existing = {
                     str(product.get("productId") or product.get("name"))
                     for product in products
@@ -815,7 +832,8 @@ class ManagedGatewayDispatcher:
             response = run_turn(agent, prompt)
             self.last_model_id = answered_with(getattr(agent, "model", None), model_id)
             self.last_tool_events = tool_events
-            self.last_products = select_products_for_reply(
+            # The handoff is the answer; product cards would contradict it.
+            self.last_products = [] if self.last_handoff else select_products_for_reply(
                 str(response), products, owned_products=owned_products,
             )
             return response

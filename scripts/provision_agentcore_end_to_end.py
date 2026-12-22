@@ -12,6 +12,7 @@ post-deploy proof.
 from __future__ import annotations
 
 import argparse
+import copy
 import base64
 import difflib
 import hashlib
@@ -471,6 +472,116 @@ def _write_result(path: Path, result: dict[str, Any]) -> None:
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+# deploy/own-account keeps a copy here, because a reboot clears /tmp.
+SAVED_FULL_RECEIPT = Path("/var/lib/pellier/managed-receipt.json")
+# The receipt key for what earlier runs recorded, so a run that fails early loses none of it.
+EARLIER_OBSERVABILITY = "earlier_observability"
+# What cleanup restores for the whole account, without the resource ARNs of this run.
+ACCOUNT_WIDE_RECORDS = ("transaction_search", "trace_log_groups")
+
+
+def _earlier_observability(output_path: Path, region: str) -> dict[str, Any]:
+    """What an earlier run on this box recorded it changed in this Region, or nothing."""
+    for path in (output_path, SAVED_FULL_RECEIPT):
+        try:
+            if path.is_symlink() or path.stat().st_uid != os.geteuid():
+                continue
+            earlier = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(earlier, dict) and earlier.get("region") == region:
+            recorded = {**(earlier.get(EARLIER_OBSERVABILITY) or {}),
+                        **(earlier.get("observability") or {})}
+            if recorded:
+                return recorded
+    return {}
+
+
+def _carry_transaction_search(current: dict[str, Any], earlier: dict[str, Any]) -> dict[str, Any]:
+    """``current`` with the values Transaction Search held before this box's first change."""
+    now, first = dict(current.get("cleanup") or {}), earlier.get("cleanup") or {}
+    if first.get("destination_changed") and not now.get("destination_changed"):
+        now.update({key: first.get(key) for key in ("destination_changed", "previous_destination")})
+    try:
+        policy_is_ours = json.loads(now.get("previous_resource_policy_document") or "null") == (
+            json.loads(current.get("resource_policy_document") or "{}"))
+    except ValueError:
+        policy_is_ours = False
+    if policy_is_ours and "resource_policy_created" in first:
+        now.update({key: first.get(key) for key in (
+            "resource_policy_created", "previous_resource_policy_document")})
+    if first.get("indexing_rule_update_started") and not now.get("indexing_rule_changed"):
+        now.update({key: first.get(key) for key in (
+            "previous_indexing_rule", "indexing_rule_changed", "indexing_rule_update_started")})
+    return {**current, "cleanup": now}
+
+
+def _carry_log_group(current: dict[str, Any], earlier: dict[str, Any]) -> dict[str, Any]:
+    """``current`` with the ownership and settings the group had before this box's first change."""
+    carried = dict(current)
+    first, now = earlier.get("cleanup") or {}, current.get("cleanup") or {}
+    key = current.get("kms_key_arn")
+    if (
+        first and not first.get("creation_pending") and not earlier.get("kept_existing_protection")
+        and key and earlier.get("kms_key_arn") == key and now.get("previous_kms_key_arn") == key
+    ):
+        carried["cleanup"] = dict(first)
+        if "kept_existing_protection" in current:
+            carried["kept_existing_protection"] = False
+    delivery, before = current.get("delivery"), earlier.get("delivery")
+    if (
+        isinstance(delivery, dict) and isinstance(before, dict)
+        and delivery.get("resource_arn") == before.get("resource_arn")
+        and (before.get("cleanup") or {}).get("policy_changed") is True
+        and (delivery.get("cleanup") or {}).get("policy_changed") is not True
+    ):
+        carried["delivery"] = {**delivery, "cleanup": dict(before["cleanup"])}
+    return carried
+
+
+def _keep_earlier_records(result: dict[str, Any], earlier: dict[str, Any]) -> None:
+    """Start this run's receipt with what cleanup needs from earlier ones.
+
+    The first checkpoint replaces the earlier receipt, and this run may fail before it
+    records anything of its own. The account-wide records go where cleanup reads them.
+    """
+    if not earlier:
+        return
+    result[EARLIER_OBSERVABILITY] = copy.deepcopy(earlier)
+    result["observability"].update({
+        name: copy.deepcopy(earlier[name]) for name in ACCOUNT_WIDE_RECORDS if name in earlier})
+
+
+def _carry_first_cleanup(observability: dict[str, Any], earlier: dict[str, Any]) -> None:
+    """Keep the prior state an earlier run captured when this run finds that run's own changes.
+
+    A rerun reads the values the first run wrote and would record them as the ones to
+    restore, so cleanup would leave the account on them. New dicts replace the old ones: a
+    background thread may still hold what it queued.
+    """
+    current, before = observability.get("transaction_search"), earlier.get("transaction_search")
+    if isinstance(current, dict) and isinstance(before, dict):
+        observability["transaction_search"] = _carry_transaction_search(current, before)
+    traces, before = observability.get("trace_log_groups"), earlier.get("trace_log_groups")
+    if isinstance(traces, dict) and isinstance(before, dict):
+        by_name = {group.get("name"): group for group in before.get("groups") or []}
+        observability["trace_log_groups"] = {**traces, "groups": [
+            _carry_log_group(group, by_name.get(group.get("name"), {}))
+            for group in traces.get("groups") or []]}
+    for name in ("runtime_log_group", "operator_runtime_log_group"):
+        current, before = observability.get(name), earlier.get(name)
+        if isinstance(current, dict) and isinstance(before, dict) and (
+                current.get("name") == before.get("name")):
+            observability[name] = _carry_log_group(current, before)
+    for kind in ("gateway", "memory"):
+        current = (observability.get(kind) or {}).get("log_group_protection")
+        before = (earlier.get(kind) or {}).get("log_group_protection")
+        if isinstance(current, dict) and isinstance(before, dict) and (
+                current.get("name") == before.get("name")):
+            observability[kind] = {**observability[kind],
+                                   "log_group_protection": _carry_log_group(current, before)}
 
 
 def _validate_log_kms_key_arn(kms_key_arn: str) -> None:
@@ -3735,6 +3846,11 @@ def _provision(
         "verification": {},
     }
 
+    # Read before the first checkpoint replaces it.
+    earlier_observability = (
+        _earlier_observability(output_path, region) if args.mode == "full" else {})
+    _keep_earlier_records(result, earlier_observability)
+
     # Background threads never touch ``result``: they queue what they created, and the
     # main thread applies it at its next checkpoint, so the receipt has one writer.
     queued: list[tuple[Callable[[dict[str, Any]], None], dict[str, Any]]] = []
@@ -3752,6 +3868,7 @@ def _provision(
             queued.clear()
         for apply, payload in pending:
             apply(payload)
+        _carry_first_cleanup(result["observability"], earlier_observability)
         result["updated_at"] = datetime.now(timezone.utc).isoformat()
         _write_result(output_path, result)
 

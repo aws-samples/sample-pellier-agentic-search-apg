@@ -47,10 +47,7 @@ is the only path that calls the tool.
 from __future__ import annotations
 
 import json
-import logging
 from typing import Any, Dict, List, Mapping, Optional
-
-logger = logging.getLogger(__name__)
 
 # The proposed actions a review may carry. One governed mutation has a
 # human-review workflow; anything else has no review workflow behind it and
@@ -385,20 +382,11 @@ async def hydrate_review(db: Any, review: Mapping[str, Any]) -> Dict[str, Any]:
 
     Every value here is read now. Nothing is copied onto the review row, which
     is why a review can be six weeks old and still show the right orders.
+    A failed read raises: a person approves from this record, and missing
+    evidence must not read as a credit that covers no orders.
     """
     customer_id = str(review.get("customer_id") or "")
-    customer: Optional[Dict[str, Any]] = None
-    orders: List[Dict[str, Any]] = []
-    try:
-        row = await db.fetch_one(_CUSTOMER_SELECT, customer_id)
-        customer = dict(row) if row else None
-    except Exception as exc:  # noqa: BLE001
-        logger.error("review hydration (customer) failed: %s", exc)
+    row = await db.fetch_one(_CUSTOMER_SELECT, customer_id)
     order_ids = referenced_order_ids(review)
-    if order_ids:
-        try:
-            rows = await db.fetch_all(_ORDERS_SELECT, customer_id, order_ids)
-            orders = [dict(r) for r in (rows or [])]
-        except Exception as exc:  # noqa: BLE001
-            logger.error("review hydration (orders) failed: %s", exc)
-    return {"customer": customer, "orders": orders}
+    rows = await db.fetch_all(_ORDERS_SELECT, customer_id, order_ids) if order_ids else []
+    return {"customer": dict(row) if row else None, "orders": [dict(r) for r in rows or []]}

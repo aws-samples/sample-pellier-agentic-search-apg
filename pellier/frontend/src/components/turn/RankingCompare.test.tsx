@@ -204,6 +204,20 @@ describe('RankingCompare', () => {
     expect(back).toHaveBeenCalledTimes(2)
   })
 
+  it('keeps its Escape from reaching the page, where it would close Ask Pellier', () => {
+    const page = vi.fn()
+    window.addEventListener('keydown', page)
+    try {
+      open()
+      fireEvent.click(screen.getByTestId('ranking-math-toggle'))
+      fireEvent.keyDown(screen.getByTestId('ranking-compare'), { key: 'Escape' })
+      fireEvent.keyDown(screen.getByTestId('ranking-compare'), { key: 'Escape' })
+      expect(page).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('keydown', page)
+    }
+  })
+
   it('takes focus at its heading', () => {
     open()
     expect(screen.getByTestId('ranking-compare-title')).toHaveFocus()

@@ -956,7 +956,11 @@ class EnhancedChatService:
             clean_text = re.sub(pattern, '', clean_text, flags=re.DOTALL)
         clean_text = re.sub(r'```[\s\S]*?```', '', clean_text)
         # Remove Suggestions section
-        clean_text = re.sub(r'Suggestions?:.*$', '', clean_text, flags=re.DOTALL | re.IGNORECASE)
+        # The heading alone on its line, plain or Markdown, never "My suggestion: ..." in a sentence.
+        clean_text = re.sub(
+            r'^[ \t#*>]*Suggestions?\*{0,2}:\*{0,2}[ \t\r]*(?:\n.*)?\Z', '', clean_text,
+            flags=re.DOTALL | re.IGNORECASE | re.MULTILINE,
+        )
         # Remove "Products:" label
         clean_text = re.sub(r'^Products?:\s*$', '', clean_text, flags=re.MULTILINE | re.IGNORECASE)
         # Remove markdown tables
@@ -2250,7 +2254,7 @@ class EnhancedChatService:
                     "total": len(continuity_products)
                 }
             products_sent = continuity_products
-        elif persona_orders_for_cards:
+        elif persona_orders_for_cards and escalation_payload is None:
             # Retrospective path: the specialist answered from the LTM
             # preamble without calling search_products, so no tool
             # products were buffered. Surface up to 3 past-order cards

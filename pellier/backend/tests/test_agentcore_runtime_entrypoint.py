@@ -66,6 +66,7 @@ class _Dispatcher:
         self.last_model_id = "global.anthropic.claude-opus-5-5"
         self.last_tool_names = ["search_products"]
         self.last_unpublished_tools = ("get_tickets",)
+        self.last_handoff: dict[str, Any] | None = None
         self.last_skills = [
             {
                 "name": "gifts",
@@ -179,6 +180,7 @@ def test_entrypoint_runs_fixed_dispatcher_and_returns_observed_evidence(
     assert result == {
         "response": "A grounded resort edit.",
         "products": dispatcher.last_products,
+        "handoff": None,
         "rail": "gateway-mcp",
         "intent": "recommendation",
         "specialist": "recommendation",
@@ -343,3 +345,24 @@ def test_entrypoint_leaves_redaction_off_only_when_told_to(
     _load_entrypoint(monkeypatch, response=_Response("Linen for Goa"))
 
     assert not redaction_already_configured(os.environ.get(SEMCONV_ENV, ""))
+
+
+@pytest.mark.parametrize("warm", [True, False], ids=["warm", "cold"])
+def test_a_turn_without_a_search_updates_only_the_limits_a_warm_runtime_holds(monkeypatch, warm):
+    """A budget said to the Stock agent holds for the next search; a cold session is left to the
+    history rebuild, which also reads the exclusions these words do not state."""
+    from services import active_requirements as ar
+
+    ar.forget_session("runtime-limits")
+    if warm:
+        ar.remember("runtime-limits", {"price_max_usd": 100, "exclusions": ["candle"]},
+                    principal="cognito-sub-123")
+    handler, _dispatcher, _calls = _load_entrypoint(monkeypatch, response=_Response("Six in Brooklyn."))
+    context = type("_Session", (_Context,), {"session_id": "runtime-limits"})()
+    try:
+        handler({"prompt": "Keep it under $40. How many are in Brooklyn?",
+                 "history": [{"role": "user", "content": "gifts under $100, no candles"}]}, context)
+        kept = ar.active("runtime-limits", "cognito-sub-123")
+        assert (kept.price_max_usd, kept.exclusions) == ((40.0, ("candle",)) if warm else (None, ()))
+    finally:
+        ar.forget_session("runtime-limits")

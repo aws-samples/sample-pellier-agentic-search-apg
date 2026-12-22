@@ -42,11 +42,13 @@ class _Ladder:
         return [{"index": i, "relevance_score": 1.0 - 0.01 * i} for i in range(len(documents))]
 
 
-def _search(ladder: _Ladder, *, relax: bool = True) -> store_tools.SearchExecution:
+def _search(
+    ladder: _Ladder, *, relax: bool = True, limit: int = LIMIT,
+) -> store_tools.SearchExecution:
     plan = build_plan("a vase", {"tags": ["home"], "soft_signal": "a vase"}, top_k=LIMIT)
     assert plan.soft.tags and len(plan.relaxation_ladder()) == 2
     return store_tools.run_search_plan(
-        ladder.run, plan=plan, query="a vase", limit=LIMIT, embed=lambda text: [0.1, 0.2],
+        ladder.run, plan=plan, query="a vase", limit=limit, embed=lambda text: [0.1, 0.2],
         rerank=ladder.rerank, config=dict(store_tools.DEFAULT_RETRIEVAL_CONFIG), relax=relax,
     )
 
@@ -84,3 +86,13 @@ def test_without_relaxation_a_short_pool_is_still_scored() -> None:
 
     assert ladder.batches == [4]
     assert [row["product_id"] for row in execution.returned] == [1, 2, 3, 4]
+
+
+def test_a_limit_above_the_rerank_pool_keeps_the_preferences_a_full_pool_met() -> None:
+    """The pool holds 15, so 20 can never come back: that is not a short strict pass."""
+    ladder = _Ladder(20)
+    execution = _search(ladder, limit=20)
+
+    assert ladder.batches == [store_tools.DEFAULT_RERANK_POOL_K]
+    assert len(execution.returned) == store_tools.DEFAULT_RERANK_POOL_K
+    assert execution.relaxation_steps == [] and execution.plan.soft.tags

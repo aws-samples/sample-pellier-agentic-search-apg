@@ -523,3 +523,22 @@ def test_agentcore_runtime_bounds_latest_trace_cache(
         "totalMs": 0,
         "specialistRoute": "",
     }
+
+
+def test_usage_counts_each_model_call_once(otel_spans: InMemorySpanExporter) -> None:
+    """Strands puts the same usage on the model call and on the agent span around it."""
+    from services.otel_trace_extractor import extract_trace
+
+    def spend(span: Any) -> None:
+        span.set_attribute("gen_ai.usage.input_tokens", 1000)
+        span.set_attribute("gen_ai.usage.output_tokens", 100)
+
+    tracer = otel_trace.get_tracer("test-usage-once")
+    with tracer.start_as_current_span("invoke_agent support") as agent:
+        agent.set_attribute("gen_ai.operation.name", "invoke_agent")
+        with tracer.start_as_current_span("chat") as call:
+            call.set_attribute("gen_ai.operation.name", "chat")
+            spend(call)
+        spend(agent)
+    usage = extract_trace()["usage"]
+    assert (usage["total_tokens"], usage["span_count"]) == (1100, 1)

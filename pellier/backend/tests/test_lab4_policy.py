@@ -85,6 +85,19 @@ class TestTheSchemaAndTheSet:
 
 
 class TestTheVerdicts:
+    @pytest.mark.parametrize(("old", "new"), [
+        ("<= 10000", "<= 10000 // deny unless within the limit"),
+        ("principal is AgentCore::OAuthUser,", "principal is AgentCore::OAuthUser, // any caller"),
+        (None, " // staff pay unless it is over $100"),
+    ], ids=["in the block", "in the head", "after the policy"])
+    def test_a_trailing_comment_changes_no_verdict(self, old: str | None, new: str) -> None:
+        rule = SOLUTION.rstrip() + new + "\n" if old is None else SOLUTION.replace(old, new)
+        assert rule != SOLUTION
+        assert lab4.local_check(rule, STARTER).finding.state == check.PASSED
+
+    def test_a_comment_marker_inside_a_string_is_code(self) -> None:
+        assert lab4.cedar_code('a == "https://x" // note') == 'a == "https://x"'
+
     def test_the_solution_is_proved(self) -> None:
         assert lab4.local_check(SOLUTION, STARTER).finding.state == check.PASSED
 

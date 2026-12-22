@@ -32,7 +32,7 @@ from services.auth import get_current_user
 from services import sse_keepalive, turn_relay
 from services.store_tools import VISIBLE_CATALOG_SQL
 from services.embeddings import EmbeddingService
-from services.chat import ChatService, attach_warehouse_units
+from services.chat import ChatService, attach_warehouse_units, credit_request_notice
 from services.chat_error_taxonomy import classify_chat_error
 from services.sql_query_logger import init_query_logger
 from services.cache import init_cache
@@ -1124,6 +1124,13 @@ async def chat_stream(
                         + "\n\n"
                     )
                 yield f"data: {json.dumps(status_event(STATUS_WRITING))}\n\n"
+                if managed_result.handoff:
+                    handoff_events = [
+                        {"type": "escalation", "escalation": managed_result.handoff},
+                        credit_request_notice(managed_result.handoff),
+                    ]
+                    for handoff_event in filter(None, handoff_events):
+                        yield f"data: {json.dumps(handoff_event, ensure_ascii=False)}\n\n"
                 # The same warehouse join the in-process stream gives its cards,
                 # so a managed card says In stock or Sold out, not Not verified.
                 managed_products = [dict(product) for product in managed_result.products]

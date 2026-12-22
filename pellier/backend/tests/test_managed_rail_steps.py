@@ -4,6 +4,7 @@ and shows only the skills the Runtime reported."""
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import urllib.parse
 import urllib.request
@@ -81,6 +82,9 @@ RAW_RUNTIME_RESPONSE = {
     "stop_reason": "end_turn",
     "orchestration": "dispatcher",
     "build_fingerprint": "abc123",
+    "handoff": {"type": "escalation", "status": "handed_off", "reason": "Chipped bowl.",
+                "customer_id": "CUST-THEO", "credit_request_status": "request_opened",
+                "request_id": 44},
 }
 
 
@@ -127,6 +131,7 @@ def test_the_bridge_parses_skills_and_stop_reason_from_the_raw_runtime_response(
     assert result.skills == RUNTIME_SKILLS
     assert result.stop_reason == "end_turn"
     assert result.tool_calls[0]["finding"] == "1 open ticket, 1 closed"
+    assert result.handoff == RAW_RUNTIME_RESPONSE["handoff"]
 
 
 @pytest.fixture
@@ -601,3 +606,25 @@ def test_a_managed_receipt_keeps_the_rule_that_moved_a_product(
     assert search["builder"]["ranking"]["merchandising"][0]["rule_id"] == (
         "merch.milestone-home-gift.v1"
     )
+
+
+@pytest.mark.parametrize("credit_status", ["request_opened", None])
+def test_a_managed_handoff_shows_its_card_and_the_credit_notice(
+    managed_app: TestClient, monkeypatch: pytest.MonkeyPatch, credit_status: str | None,
+) -> None:
+    """The backend's own sentence says a person reviews the credit, on this rail too."""
+    handoff = dict(RAW_RUNTIME_RESPONSE["handoff"])
+    if credit_status is None:
+        del handoff["credit_request_status"], handoff["request_id"]
+
+    async def _runtime(**_: Any) -> ManagedRuntimeResult:
+        return dataclasses.replace(_support_result(RUNTIME_SKILLS), handoff=handoff)
+
+    monkeypatch.setattr(runtime_module, "run_agent_on_runtime_result", _runtime)
+    events = _events(managed_app.post(
+        "/api/chat/stream",
+        json={"message": "I'd like store credit", "conversation_history": [], "session_id": "s"},
+    ).text)
+    assert [e["escalation"] for e in events if e.get("type") == "escalation"] == [handoff]
+    notices = [e["creditRequestPending"] for e in events if e.get("type") == "credit_request_pending"]
+    assert [n["requestId"] for n in notices] == ([44] if credit_status else [])
