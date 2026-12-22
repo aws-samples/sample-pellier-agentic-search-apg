@@ -89,6 +89,15 @@ _RESET_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
 )
 # "Candles are fine now" releases one excluded value.
 _ALLOW_AGAIN = re.compile(r"\b([a-z][a-z -]{1,30}?) (?:are|is) (?:fine|ok|okay|allowed)(?: now| again)?\b", re.I)
+# "Forget the exclusions": every exclusion the catalog cannot check goes with it.
+_RELEASES_EXCLUSIONS = re.compile(
+    r"(?<!don't )(?<!not )\b(?:ignore|forget|drop|skip|remove|lift) (?:my|the|those|all) exclusions\b", re.I
+)
+# The words of an exclusion that are not its subject: "nothing scented" is about "scented".
+_EXCLUSION_FILLER = frozenset({
+    "a", "an", "and", "any", "anything", "avoid", "in", "it", "made", "no", "not", "nothing",
+    "of", "or", "please", "the", "to", "too", "very", "with", "without",
+})
 _VOCABULARY = frozenset(KNOWN_TAGS) | frozenset(KNOWN_MATERIALS)
 # A release phrase under one of these, in the same clause, is not a release:
 # "don't ignore my budget", "please do not drop the price limit".
@@ -120,6 +129,8 @@ def _negated(text: str, start: int) -> bool:
 class ActiveRequirements:
     """The limits in force for a conversation, as the shopper stated them.
 
+    ``unsupported`` holds stated exclusions no catalog field can check ("nothing
+    scented"). They filter nothing; keeping them lets every later answer admit it.
     ``sources`` names where each kept value came from, by kind. Only the
     shopper's reading reaches this set, so every entry is ``shopper``; the
     record is what makes that checkable.
@@ -129,6 +140,7 @@ class ActiveRequirements:
     in_stock_only: bool = False
     exclusions: Tuple[str, ...] = ()
     categories: Tuple[str, ...] = ()
+    unsupported: Tuple[str, ...] = ()
     sources: Dict[str, str] = field(default_factory=dict)
 
     def kinds(self) -> Tuple[str, ...]:
@@ -246,6 +258,24 @@ def explicit_resets(message: str) -> set[str]:
     return lifted
 
 
+def _speaks_of(message: str, phrase: str) -> bool:
+    """Whether the message names what an uncheckable exclusion is about.
+
+    The extractor releases only values the catalog knows, so "scented is fine now" can
+    release nothing. A message that returns to the subject is read on its own instead:
+    an exclusion it repeats is stated again, and one it allows is gone.
+    """
+    subject = set(re.findall(r"[a-z]+", phrase)) - _EXCLUSION_FILLER
+    return bool(subject & set(re.findall(r"[a-z]+", _straight(message).lower())))
+
+
+def _phrases(values: Any) -> List[str]:
+    """The text values, lower case with single spaces, in order."""
+    if not isinstance(values, (list, tuple)):
+        return []
+    return [" ".join(value.split()).lower() for value in values if isinstance(value, str) and value.strip()]
+
+
 def merge(
     extracted: Dict[str, Any],
     *,
@@ -285,6 +315,14 @@ def merge(
         if value not in exclusions and value not in lifted:
             exclusions.append(value)
     merged["exclusions"] = exclusions
+    unsupported = _phrases(merged.get("unsupported_exclusions"))
+    if KIND_EXCLUSIONS not in lifted and not _RELEASES_EXCLUSIONS.search(_straight(message)):
+        unsupported += [
+            value for value in before.unsupported
+            if value not in unsupported and not _speaks_of(message, value)
+        ]
+    if unsupported:
+        merged["unsupported_exclusions"] = unsupported
     stated_categories = list(merged.get("required_categories") or [])
     if not stated_categories and KIND_DEPARTMENT not in lifted:
         merged["required_categories"] = list(before.categories)
@@ -328,12 +366,14 @@ def remember(
         in_stock_only=bool(reading.get("in_stock_only")),
         exclusions=tuple(str(value) for value in (reading.get("exclusions") or [])),
         categories=tuple(str(value) for value in (reading.get("required_categories") or [])),
+        unsupported=tuple(_phrases(reading.get("unsupported_exclusions"))),
     )
     requirements = ActiveRequirements(
         price_max_usd=stated.price_max_usd,
         in_stock_only=stated.in_stock_only,
         exclusions=stated.exclusions,
         categories=stated.categories,
+        unsupported=stated.unsupported,
         sources={kind: SOURCE_SHOPPER for kind in stated.kinds()},
     )
     if session_id:

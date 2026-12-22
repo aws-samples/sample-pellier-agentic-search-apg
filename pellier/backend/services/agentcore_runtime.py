@@ -466,6 +466,7 @@ async def run_agent_on_runtime_result(
     turn_id: Optional[str] = None,
     customer_id: Optional[str] = None,
     preferences: Optional[List[Dict[str, str]]] = None,
+    owned: Optional[List[str]] = None,
 ) -> ManagedRuntimeResult:
     """Invoke AgentCore Runtime and return its observed execution envelope.
 
@@ -480,6 +481,8 @@ async def run_agent_on_runtime_result(
             AgentCore Memory namespace and forwarded as bounded context.
         preferences: Retained for caller compatibility; ignored. Runtime reads
             preferences under the verified customer's namespace itself.
+        owned: Names of pieces the shopper already has, for a catalog turn, so the
+            agent suggests something new. Context only; it grants no access.
 
     Returns:
         Response text plus observed Gateway calls, products, and routing data.
@@ -515,6 +518,8 @@ async def run_agent_on_runtime_result(
         "history": history or [],
         "customer_id": customer_id or None,
     }
+    if owned:
+        payload_data["owned"] = owned
     if turn_id:
         # This is minted by the storefront route, not supplied by the model.
         # The Runtime passes it to the Gateway dispatcher, which asks each

@@ -666,3 +666,25 @@ def test_a_budget_survives_a_turn_the_extractor_could_not_read() -> None:
         active_requirements.reset_turn(token)
     assert reading["price_max_usd"] == 50.0 and reading["extraction_status"] == "extraction_failed"
     assert active_requirements.active("sess-anna").price_max_usd == 50.0
+
+
+def test_an_exclusion_the_catalog_cannot_check_is_admitted_on_follow_ups_too() -> None:
+    """"Nothing scented" was admitted once, then dropped as if a later search had checked it."""
+    kept = remember("sess-anna", {**FIRST, "unsupported_exclusions": ["Nothing  scented"]})
+    assert kept.unsupported == ("nothing scented",)
+
+    follow_up, _ = merge(NOTHING_STATED, before=kept, message="something smaller?")
+    assert follow_up["unsupported_exclusions"] == ["nothing scented"]
+    again = remember("sess-anna", follow_up)
+    assert again.unsupported == ("nothing scented",)
+
+    for release in ("scented is fine now", "you can show scented ones", "forget the exclusions"):
+        released, _ = merge(NOTHING_STATED, before=again, message=release)
+        assert "unsupported_exclusions" not in released, release
+    restated, _ = merge({**NOTHING_STATED, "unsupported_exclusions": ["nothing scented"]},
+                        before=again, message="still nothing scented, please")
+    assert restated["unsupported_exclusions"] == ["nothing scented"]
+    kept_still, _ = merge(NOTHING_STATED, before=again, message="don't forget the exclusions")
+    assert kept_still["unsupported_exclusions"] == ["nothing scented"]
+    cleared, _ = merge({**NOTHING_STATED, "lifted": ["all"]}, before=again, message="start over")
+    assert "unsupported_exclusions" not in cleared

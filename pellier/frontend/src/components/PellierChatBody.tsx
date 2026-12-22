@@ -380,7 +380,9 @@ function AgentMessage({
       )}
 
       {/* Stylist handoff card: the answer is the handoff, so no product grid. */}
-      {message.escalation && revealFinished && <StylistHandoffCard handoff={message.escalation} />}
+      {message.escalation && revealFinished && (
+        <StylistHandoffCard handoff={message.escalation} requestOpened={Boolean(message.creditRequestPending)} />
+      )}
 
       {/* Requested, not carried out. The backend supplies the wording so no
           paraphrase can lose the guarantee. */}

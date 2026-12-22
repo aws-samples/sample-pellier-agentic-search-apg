@@ -10,8 +10,8 @@ The backend runs as one uvicorn worker, so one process holds every turn and ever
 watcher. A restart empties the relay. Each lab sends its requests after its own
 restart, so its turns are there for that lab's look in Ask Pellier; a later restart,
 such as the one Task 2A's or 3A's supplied change makes, clears them. Each shopper
-keeps their last three turns, one lab's requests, so a re-run replaces the run before
-it; each stays three hours, longer than the 120-minute session. Nothing here can
+keeps their last six turns, one lab's requests sent twice, so sending one again never
+drops a turn the guide opens next; each stays three hours, longer than the 120-minute session. Nothing here can
 change or delay a turn: a relay failure is logged and the turn's own stream continues
 untouched.
 """
@@ -31,7 +31,7 @@ from services.sse_keepalive import HEARTBEAT, HEARTBEAT_SECONDS
 
 logger = logging.getLogger(__name__)
 
-KEEP_TURNS = 3
+KEEP_TURNS = 6
 KEEP_SECONDS = 3 * 60 * 60
 MAX_TURN_BYTES = 2 * 1024 * 1024
 MAX_SUBSCRIBERS = 5

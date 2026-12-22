@@ -21,17 +21,19 @@ import type { StylistHandoff } from '../hooks/useAgentChat'
 
 interface StylistHandoffCardProps {
   handoff: StylistHandoff
+  /** The request already waits in the Operator, so there is no one else to write to. */
+  requestOpened?: boolean
 }
 
-export default function StylistHandoffCard({ handoff }: StylistHandoffCardProps) {
+export default function StylistHandoffCard({ handoff, requestOpened = false }: StylistHandoffCardProps) {
   const reduceMotion = useReducedMotion()
-  const subject = encodeURIComponent('Stylist handoff from Pellier concierge')
+  const subject = encodeURIComponent('A question handed over from Ask Pellier')
   const body = encodeURIComponent(
-    `Reason routed to a stylist:\n${handoff.reason}\n\n` +
+    `Why it was handed over:\n${handoff.reason}\n\n` +
       (handoff.customer_id
         ? `Customer reference: ${handoff.customer_id}\n\n`
         : '') +
-      'Stylist team, please pick this up from the concierge thread.\n',
+      'Please pick this up from the Ask Pellier conversation.\n',
   )
   const href = `mailto:${handoff.contact.mailto}?subject=${subject}&body=${body}`
 
@@ -39,7 +41,7 @@ export default function StylistHandoffCard({ handoff }: StylistHandoffCardProps)
     <motion.section
       data-testid="stylist-handoff-card"
       role="group"
-      aria-label="Stylist handoff"
+      aria-label="Handed to a person"
       initial={reduceMotion ? false : { opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={
@@ -90,7 +92,7 @@ export default function StylistHandoffCard({ handoff }: StylistHandoffCardProps)
             color: 'var(--accent)',
           }}
         >
-          Handed off to a stylist
+          Handed to a person
         </span>
       </header>
 
@@ -162,28 +164,30 @@ export default function StylistHandoffCard({ handoff }: StylistHandoffCardProps)
         >
           {handoff.contact.response_window}
         </span>
-        <a
-          data-testid="stylist-handoff-cta"
-          href={href}
-          className="stylist-handoff-cta"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 6,
-            padding: '7px 14px',
-            minHeight: 44,
-            borderRadius: 999,
-            background: 'var(--ink)',
-            color: 'var(--cream)',
-            fontSize: 13,
-            fontWeight: 500,
-            letterSpacing: '0.02em',
-            textDecoration: 'none',
-          }}
-        >
-          {handoff.contact.label}
-          <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
-        </a>
+        {!requestOpened && (
+          <a
+            data-testid="stylist-handoff-cta"
+            href={href}
+            className="stylist-handoff-cta"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '7px 14px',
+              minHeight: 44,
+              borderRadius: 999,
+              background: 'var(--ink)',
+              color: 'var(--cream)',
+              fontSize: 13,
+              fontWeight: 500,
+              letterSpacing: '0.02em',
+              textDecoration: 'none',
+            }}
+          >
+            {handoff.contact.label}
+            <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
+          </a>
+        )}
       </footer>
     </motion.section>
   )

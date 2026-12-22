@@ -301,6 +301,7 @@ async def get_client(
     after a refresh, with a link to the review, and so do the credit requests
     the client opened in chat.
     """
+    from services import governed_execution as ge
     from services import operator_review as rv
 
     outcomes = await asyncio.gather(
@@ -326,6 +327,8 @@ async def get_client(
     if not row:
         raise HTTPException(status_code=404, detail=f"Unknown client: {client_id}")
 
+    # The same evidence the Reviews list reads, so both name one outcome.
+    records = await _execution_records(ge, db, review_rows or [])
     orders = [_order_row(r) for r in (order_rows or [])]
     tickets = [_ticket_row(r) for r in (ticket_rows or [])]
     credits = [_credit_row(r) for r in (credit_rows or [])]
@@ -345,7 +348,7 @@ async def get_client(
         "orders": orders,
         "tickets": tickets,
         "credits": credits,
-        "reviews": [_review_payload(r, None) for r in (review_rows or [])],
+        "reviews": [_review_payload(r, record) for r, record in zip(review_rows or [], records)],
         # What the client asked for in chat: no amount, answered by Investigate.
         "requests": [_request_payload(r) for r in (request_rows or [])],
         # Which database answered: the same build serves local PostgreSQL in

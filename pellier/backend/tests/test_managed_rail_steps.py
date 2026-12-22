@@ -628,3 +628,54 @@ def test_a_managed_handoff_shows_its_card_and_the_credit_notice(
     assert [e["escalation"] for e in events if e.get("type") == "escalation"] == [handoff]
     notices = [e["creditRequestPending"] for e in events if e.get("type") == "credit_request_pending"]
     assert [n["requestId"] for n in notices] == ([44] if credit_status else [])
+
+
+class _TheosOrders:
+    """The orders read under Theo's row-level security; ``fail`` makes it unreadable."""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.fail, self.principals, self.sql = fail, [], ""
+
+    async def fetch_all_as(self, principal: str, sql: str, *_args: Any) -> list:
+        if self.fail:
+            raise RuntimeError("orders unavailable")
+        self.principals.append(principal)
+        self.sql = sql
+        return [{"name": "Wabi-Sabi Bowl"}]
+
+
+@pytest.mark.parametrize(("intent", "fail", "sent"), [
+    ("catalog", False, ["Wabi-Sabi Bowl"]), ("support", False, []), ("catalog", True, []),
+])
+def test_only_a_catalog_turn_names_what_the_shopper_owns(
+    monkeypatch: pytest.MonkeyPatch, intent: str, fail: bool, sent: list,
+) -> None:
+    from types import SimpleNamespace
+
+    db = _TheosOrders(fail)
+    monkeypatch.setattr(app_module, "db_service", db)
+    theo = SimpleNamespace(shopper_customer_id="CUST-THEO", principal_username="theo")
+
+    assert asyncio.run(app_module._owned_pieces(theo, intent)) == sent
+    assert db.principals == (["theo"] if sent else [])
+    if sent:
+        assert "NOT IN ('received', 'refunded')" in db.sql, "a returned piece is no longer theirs"
+
+
+def test_the_managed_catalog_turn_carries_the_owned_pieces(
+    managed_app: TestClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: Dict[str, Any] = {}
+
+    async def _capture(**kwargs: Any) -> ManagedRuntimeResult:
+        seen.update(kwargs)
+        return _support_result(RUNTIME_SKILLS)
+
+    async def _owned(_identity: Any, intent: str) -> list:
+        return ["Wabi-Sabi Bowl"] if intent == "catalog" else []
+
+    monkeypatch.setattr(runtime_module, "run_agent_on_runtime_result", _capture)
+    monkeypatch.setattr(app_module, "_owned_pieces", _owned)
+    response = managed_app.post("/api/chat/stream", json={"message": "Pick one piece you think I'd love."})
+    assert response.status_code == 200
+    assert seen["owned"] == ["Wabi-Sabi Bowl"]

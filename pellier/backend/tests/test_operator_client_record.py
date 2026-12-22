@@ -99,3 +99,37 @@ async def test_an_unreadable_clients_list_is_a_503_not_an_empty_book() -> None:
     with pytest.raises(HTTPException) as raised:
         await OP.list_clients(db=_Db("pellier.customers"))
     assert raised.value.status_code == 503
+
+
+DENIED_REVIEW = {
+    "review_id": 2, "customer_id": "CUST-JESSICA", "action": "give_store_credit",
+    "status": "confirmed", "execution_turn_id": "turn-1", "action_hash": "a" * 64,
+    "args": {"amount_cents": 10000, "reason": "Two returned items"},
+    "last_attempt": {"outcome": "denied", "policy": "DENY", "rail": "gateway-mcp"},
+}
+
+
+@pytest.mark.asyncio
+async def test_a_denied_credit_reads_as_denied_on_the_client_record(monkeypatch) -> None:
+    """The record beside "Credit denied" said "Outcome unverified": it never read the evidence."""
+    from services import governed_execution as ge
+    from services import operator_review as rv
+
+    async def reviews(*_a: Any, **_k: Any) -> List[Dict[str, Any]]:
+        return [dict(DENIED_REVIEW)]
+
+    async def no_requests(*_a: Any, **_k: Any) -> List[Dict[str, Any]]:
+        return []
+
+    async def nothing_written(_db: Any, keys: List[str]) -> Dict[str, Dict[str, Any]]:
+        return {key: {"readable": True, "creditRows": 0, "auditRows": 0} for key in keys}
+
+    monkeypatch.setattr(rv, "list_reviews_for_customer", reviews)
+    monkeypatch.setattr(rv, "list_requests_for_customer", no_requests)
+    monkeypatch.setattr(ge, "evidence_for_keys", nothing_written)
+
+    record = await OP.get_client("CUST-JESSICA", db=_Db("no read fails"))
+
+    assurance = record["reviews"][0]["assurance"]
+    assert assurance["policy"] == "DENY"
+    assert assurance["evidence"] == "POLICY_PROOF"

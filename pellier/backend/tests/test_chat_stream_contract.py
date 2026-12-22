@@ -963,3 +963,18 @@ def test_a_handoff_turn_shows_no_card_for_the_owned_piece_it_names(service, monk
 
     assert [e["product"]["name"] for e in products([])] == ["Stoneware Bowl"]
     assert products([{"tool": "ask_a_person", "result": handoff}]) == []
+
+
+def test_the_persona_context_marks_what_was_sent_back_and_asks_for_something_new() -> None:
+    """Jessica returned the robe, so it is not a piece she has; the crew she kept is."""
+    from services.chat import _persona_preamble
+    from services.conversation_context import OWNED_RULE
+
+    orders = [
+        {"name": "Waffle Bath Robe, Sage", "price_paid": 64.0, "category": "Bath", "return_status": "received"},
+        {"name": "Oat Merino Crew", "price_paid": 108.0, "category": "Clothing", "return_status": None},
+    ]
+    lines = _persona_preamble("Jessica", "CUST-JESSICA", known="", orders=orders, remembered=[]).splitlines()
+    assert "  - Waffle Bath Robe, Sage (paid $64, Bath, sent back)" in lines
+    assert "  - Oat Merino Crew (paid $108, Clothing)" in lines
+    assert OWNED_RULE in lines

@@ -157,7 +157,8 @@ try:
         Runtime reads preferences from AgentCore Memory under the verified
         customer's namespace. Payload preferences are ignored. The ids used
         come back as ``remembered`` and travel with the tool execution receipts.
-        The Runtime reads no customer record from Aurora.
+        The Runtime reads no customer record from Aurora. ``owned`` names pieces the
+        shopper already has, so a suggestion is something new; it grants no access.
         """
         # Direct callers can submit arbitrary JSON. In particular, a Strands
         # toolUse content block must never be accepted as a user prompt.
@@ -182,6 +183,7 @@ try:
         turn_id = (payload or {}).get("turn_id")
         from services.conversation_context import (
             build_conversation_prompt,
+            build_owned_prompt,
             build_remembered_prompt,
         )
 
@@ -262,7 +264,10 @@ try:
         )
         try:
             response = dispatcher(
-                build_remembered_prompt(build_conversation_prompt(prompt, history), remembered)
+                build_owned_prompt(
+                    build_remembered_prompt(build_conversation_prompt(prompt, history), remembered),
+                    payload.get("owned"),
+                )
             )
             active_requirements.remember_managed_turn()
         finally:

@@ -255,7 +255,7 @@ def _persona_preamble(
     ``known`` and ``orders`` come from the Aurora customer record;
     ``remembered`` from AgentCore Memory, one labelled line per record.
     """
-    from services.conversation_context import remembered_lines
+    from services.conversation_context import OWNED_RULE, remembered_lines
 
     memory_lines = remembered_lines(remembered)
     if not (known or orders or memory_lines):
@@ -267,7 +267,9 @@ def _persona_preamble(
     if orders:
         lines.append("Past orders:")
         for o in orders:
-            lines.append(f"  - {o['name']} (paid ${o['price_paid']:.0f}, {o['category']})")
+            sent_back = ", sent back" if o.get("return_status") in ("received", "refunded") else ""
+            lines.append(f"  - {o['name']} (paid ${o['price_paid']:.0f}, {o['category']}{sent_back})")
+        lines.append(OWNED_RULE)
     lines.append(
         "Use this to tailor the reply: reference past purchases, "
         "respect preferences, avoid asking for info you already know."
@@ -1634,7 +1636,7 @@ class EnhancedChatService:
                     turn_identity.principal_username,
                     'SELECT pc."productId", pc.name, pc.brand, pc.color, '
                     'pc.price, pc.category, pc."imgUrl", pc.rating, pc.reviews, '
-                    'o.amount_paid_cents / 100.0 AS price_paid, o.placed_at '
+                    'o.amount_paid_cents / 100.0 AS price_paid, o.placed_at, o.return_status '
                     'FROM pellier.orders o '
                     'JOIN pellier.product_catalog pc ON o.product_id = pc."productId" '
                     "WHERE o.customer_id = %s "

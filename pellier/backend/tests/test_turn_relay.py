@@ -365,3 +365,14 @@ def test_a_reader_leaving_mid_turn_resets_the_turns_context_where_it_was_set() -
 
     asyncio.run(run())
     assert resets == ["reset"]
+
+
+def test_one_extra_send_keeps_the_question_task_2b_opens_next() -> None:
+    """Marco's shirt question stays while the cape question is asked again and again."""
+    relay = TurnRelay()
+    for turn in ("shirt", "cape-before", "cape-extra", "cape-after"):
+        _start(relay, "sub-marco", turn)
+        relay.end_turn("sub-marco", turn, "complete")
+
+    kept = [frame["turn_id"] for frame in relay.replay("sub-marco") if frame["type"] == "relay_turn"]
+    assert kept[0] == "shirt"

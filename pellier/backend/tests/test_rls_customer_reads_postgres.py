@@ -334,3 +334,25 @@ async def test_agent_chat_in_process_reads_the_signed_in_customers_own_orders(as
 
     assert "Wabi-Sabi Bowl" in await ask("theo")
     assert "Wabi-Sabi Bowl" not in await ask(None), "no name, no rows"
+
+
+@pytest.mark.asyncio
+async def test_a_managed_catalog_turn_names_only_the_pieces_the_shopper_kept(live_db, monkeypatch):
+    """Theo's four orders are his; Jessica's two received returns are no longer hers."""
+    from types import SimpleNamespace
+
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "db_service", live_db)
+
+    async def owned(username: str, customer: str) -> List[str]:
+        identity = SimpleNamespace(principal_username=username, shopper_customer_id=customer)
+        return await app_module._owned_pieces(identity, "catalog")
+
+    theo = await owned("theo", "CUST-THEO")
+    jessica = await owned("jessica", "CUST-JESSICA")
+    assert len(theo) == 4 and "Wabi-Sabi Bowl" in theo
+    assert "Oat Merino Crew" in jessica
+    assert not {"Waffle Bath Robe, Sage", "Reed Diffuser"} & set(jessica)
+    # The row rule, not the query alone: Theo's sign-in cannot name what Jessica has.
+    assert await owned("theo", "CUST-JESSICA") == []

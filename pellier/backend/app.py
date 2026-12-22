@@ -670,6 +670,30 @@ MANAGED_MANY_RECEIPTS = (
 )
 
 
+async def _owned_pieces(turn_identity: Any, intent: str) -> List[str]:
+    """Names of the pieces a signed-in shopper bought and kept, for a catalog turn.
+
+    Read under the shopper's own row-level security. Suggesting something they already
+    have is a poorer answer, never a failed one, so an unreadable list sends none.
+    """
+    customer_id = turn_identity.shopper_customer_id
+    if intent != "catalog" or not customer_id or not db_service:
+        return []
+    try:
+        rows = await db_service.fetch_all_as(
+            turn_identity.principal_username,
+            "SELECT pc.name FROM pellier.orders o "
+            'JOIN pellier.product_catalog pc ON pc."productId" = o.product_id '
+            "WHERE o.customer_id = %s AND COALESCE(o.return_status, '') NOT IN ('received', 'refunded') "
+            "ORDER BY o.placed_at DESC LIMIT 10",
+            customer_id,
+        )
+    except Exception as exc:  # noqa: BLE001 - logged; the turn goes on without the list
+        logger.warning("Owned pieces could not be read for %s: %s", customer_id, exc)
+        return []
+    return [str(row["name"]) for row in rows or []]
+
+
 async def _managed_search_evidence(turn_id: str, *, searches: int = 1) -> Dict[str, Any]:
     """The Builder view's ranking and the page grid's result for a managed search.
 
@@ -980,6 +1004,7 @@ async def chat_stream(
                         history=managed_history,
                         turn_id=turn_id,
                         customer_id=turn_identity.shopper_customer_id,
+                        owned=await _owned_pieces(turn_identity, managed_intent),
                     )
                 except ManagedRuntimeError as exc:
                     error = classify_chat_error(exc.code)
