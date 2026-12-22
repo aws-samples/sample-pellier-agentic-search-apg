@@ -36,7 +36,7 @@
  * The panel's own element carries no `ref`: AnimatePresence reads its direct
  * child's `props.ref`, which React 18.3 warns about whenever one is set.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react'
 import {
@@ -58,7 +58,7 @@ import {
 } from '../hooks/useAgentChat'
 import PellierChatBody from './PellierChatBody'
 import type { ReauthState } from './ChatFailureCard'
-import { ShopperBar, ShopperCards } from './AskShoppers'
+import { Portrait, ShopperBar, ShopperCards } from './AskShoppers'
 import { PellierMark } from './Wordmark'
 import PellierWelcome from './PellierWelcome'
 import StatusLines from './StatusLines'
@@ -113,7 +113,7 @@ export default function ChatDrawer() {
   const { addToCart, addAllToCart, items: bagItems = [], cartOpen } = useCart()
   const bagIds = useMemo(() => new Set(bagItems.map((item) => item.productId)), [bagItems])
   const {
-    persona, switching, conversation, newConversationFailed, startNewConversation,
+    persona, switching, switchError, conversation, newConversationFailed, startNewConversation,
     clearNewConversationFailed,
   } = usePersona()
   const signedInAs = useSignedInShopper()
@@ -121,6 +121,19 @@ export default function ChatDrawer() {
   const [startingNew, setStartingNew] = useState(false)
   const [newConversationNote, setNewConversationNote] = useState<string | null>(null)
   const docked = useDocksBesideStore()
+  // Who is signed in, switching, signing out and the session facts share one menu, so
+  // the conversation gets the height three rows used to take.
+  const [accountOpen, setAccountOpen] = useState(false)
+  const accountRef = useRef<HTMLButtonElement>(null)
+  const accountId = useId()
+  const closeAccount = useCallback(() => {
+    setAccountOpen(false)
+    accountRef.current?.focus()
+  }, [])
+  // A failed switch is explained in the menu, so it never fails behind a closed one.
+  useEffect(() => {
+    if (switchError) setAccountOpen(true)
+  }, [switchError])
 
   const isOpen = activeModal === 'drawer' && !cartOpen
   const reducedMotion = useReducedMotion()
@@ -485,6 +498,23 @@ export default function ChatDrawer() {
               </button>
             ) : null}
             <button
+              ref={accountRef}
+              type="button"
+              className="cd-account"
+              data-testid="ask-account"
+              data-tour={signedInAs ? 'ask-account' : undefined}
+              aria-label={signedInAs ? ASK_PANEL.accountFor(shopperName(signedInAs)) : undefined}
+              aria-expanded={accountOpen}
+              aria-controls={accountId}
+              onClick={() => setAccountOpen(open => !open)}
+            >
+              {signedInAs ? <Portrait id={signedInAs} size={24} /> : null}
+              <span className="cd-account-name">
+                {signedInAs ? shopperName(signedInAs) : ASK_PANEL.SESSION}
+              </span>
+              <ChevronDown size={14} aria-hidden="true" />
+            </button>
+            <button
               type="button"
               className="cd-close"
               aria-label="Close Ask Pellier"
@@ -494,20 +524,33 @@ export default function ChatDrawer() {
             </button>
           </div>
 
-          {signedInAs || hasUserMessages ? <ShopperBar /> : null}
+          <div
+            id={accountId}
+            className="cd-account-menu"
+            data-testid="ask-account-menu"
+            hidden={!accountOpen}
+            onKeyDown={event => {
+              if (event.key !== 'Escape') return
+              // Escape closes the menu first; the next one closes the panel.
+              event.preventDefault()
+              event.stopPropagation()
+              closeAccount()
+            }}
+          >
+            {signedInAs || hasUserMessages ? <ShopperBar onLanded={closeAccount} /> : null}
+            {/* Who the server verified and which rail served the last turn;
+                the Builder view's skills switch sits with them. */}
+            <details className="cd-session-details" open>
+              <summary>{ASK_PANEL.SESSION_DETAILS} <ChevronDown size={14} aria-hidden="true" /></summary>
+              <StatusLines messages={messages} />
+              <SkillModeToggle />
+            </details>
+          </div>
           {showNewConversationFailed ? (
             <p className="cd-who-alert cd-conversation-alert" role="alert" data-testid="ask-new-conversation-failed">
               {ASK_PANEL.NEW_CONVERSATION_FAILED}
             </p>
           ) : null}
-
-          {/* Who the server verified and which rail served the last turn;
-              the Builder view's skills switch sits with them. */}
-          <details className="cd-session-details">
-            <summary>Session details <ChevronDown size={14} aria-hidden="true" /></summary>
-            <StatusLines messages={messages} />
-            <SkillModeToggle />
-          </details>
 
           {/* Body */}
           <div className="cd-body" ref={bodyRef} onScroll={() => {

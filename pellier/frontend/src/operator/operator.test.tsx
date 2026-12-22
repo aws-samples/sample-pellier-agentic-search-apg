@@ -169,7 +169,7 @@ describe("Jessica's record", () => {
     expect(within(ticket).getByTestId('status-tag')).toHaveTextContent('Open')
     expect(within(screen.getByTestId('operator-order-301')).getByTestId('status-tag')).toHaveTextContent('Returned')
     expect(within(screen.getByTestId('operator-order-302')).getByTestId('status-tag')).toHaveTextContent('Returned')
-    expect(within(screen.getByTestId('operator-order-303')).getByTestId('status-tag')).toHaveTextContent('Delivered')
+    expect(screen.getByTestId('operator-order-303')).toHaveTextContent('Delivered')
     expect(screen.getByTestId('operator-credits-none')).toHaveTextContent('No credit recorded.')
     expect(screen.getByTestId('operator-investigate')).toHaveTextContent('Investigate')
     // A plain link to the storefront in a new tab. It signs nobody in from a

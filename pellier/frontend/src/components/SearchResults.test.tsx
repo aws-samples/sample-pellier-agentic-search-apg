@@ -51,7 +51,6 @@ vi.mock('../contexts/CartContext', () => ({
 }))
 vi.mock('./Footer', () => ({ default: () => null }))
 vi.mock('./PellierApproach', () => ({ default: () => null }))
-vi.mock('./PellierServiceStrip', () => ({ default: () => null }))
 vi.mock('./PellierWelcome', () => ({ default: () => null }))
 
 function card(id: number, name: string, quantity = 9) {

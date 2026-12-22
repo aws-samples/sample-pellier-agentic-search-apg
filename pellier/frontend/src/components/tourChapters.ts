@@ -35,7 +35,11 @@ const TARGETS: Record<StopCopy['id'], Target> = {
   'ask-pellier': { selector: '[data-tour="ask-pellier"]' },
   'builder-view': { selector: '.pellier-builder-toggle' },
   operator: { selector: '[data-tour="operator"]' },
-  'choose-shopper': { selector: '[data-testid="ask-shoppers"]', panel: true },
+  'choose-shopper': {
+    // The four cards while signed out; signed in, the shopper menu's button.
+    selector: '.cd-shoppers-cards, [data-tour="ask-account"]',
+    panel: true,
+  },
   'who-asked': { selector: '[data-testid="turn-principal"]', latest: true, inPage: true },
   'how-answered': { selector: '[data-testid="turn-fold"]', latest: true, inPage: true },
   // Not the panel that says the rail sent no ranking: the stop describes the table.

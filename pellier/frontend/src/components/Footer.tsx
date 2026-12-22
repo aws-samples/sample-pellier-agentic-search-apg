@@ -4,7 +4,8 @@
  * Every link points at a route the router serves:
  *
  *   - Masthead:     the wordmark at 36px.
- *   - Brand column: tagline plus what this storefront is, as a list.
+ *   - Brand column: the tagline. Shipping and returns are said once, in the
+ *                   strip under the shared bar.
  *   - Explore:      The floor (`/#shop`), Stories, About.
  *   - Storyboard:   blurb plus a real link to `/storyboard`.
  *   - Disclaimer:   states that nothing is charged, the catalog is synthetic,
@@ -93,24 +94,6 @@ function BrandColumn() {
       >
         {FOOTER.BRAND.TAGLINE}
       </p>
-      <ul
-        data-testid="footer-service-items"
-        role="list"
-        className="flex flex-col gap-2 m-0 p-0 list-none"
-      >
-        {FOOTER.BOTTOM_STRIP.SERVICE_ITEMS.map((item) => (
-          <li
-            key={item}
-            className="flex items-start gap-2 text-xs leading-relaxed text-muted"
-          >
-            <span
-              aria-hidden="true"
-              className="mt-[6px] block h-1.5 w-1.5 shrink-0 rounded-full bg-line-strong"
-            />
-            {item}
-          </li>
-        ))}
-      </ul>
     </section>
   )
 }

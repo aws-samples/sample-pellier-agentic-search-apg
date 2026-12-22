@@ -79,7 +79,7 @@ export default function ProductCard({ product, index, pick = false, showColor = 
   const cardRef = useRef<HTMLElement | null>(null)
   const cart = useOptionalCart()
   // A piece the store cannot sell is never offered for the bag from the card.
-  const canQuickAdd = Boolean(cart) && stock.tone === 'good'
+  const canQuickAdd = Boolean(cart) && stock.available
   const inBag = cart?.items.some(item => item.productId === product.id) ?? false
 
   useEffect(() => {
@@ -195,7 +195,7 @@ export default function ProductCard({ product, index, pick = false, showColor = 
           <span className="pellier-card-price">{formatPrice(product.price)}</span>
         </div>
         {showColor && product.color ? <span className="pellier-card-color">{product.color}</span> : null}
-        <StatusTag tone={stock.tone}>{stock.label}</StatusTag>
+        {stock.label ? <StatusTag tone={stock.tone}>{stock.label}</StatusTag> : null}
       </div>
     </article>
   )

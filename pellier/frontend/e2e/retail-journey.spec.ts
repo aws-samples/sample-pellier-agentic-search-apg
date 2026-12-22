@@ -35,17 +35,12 @@ for (const width of [1440, 390]) {
     await expect(bag).toHaveCount(0)
   })
 
-  test(`each Stories link opens its matching essay above the sticky headers at ${width}px`, async ({ page }) => {
+  test(`each story's address opens it below the sticky headers at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 960 })
     await page.goto('/storyboard')
-    for (const name of ['Marco', 'Anna', 'Theo', 'Jessica']) {
-      const link = page.getByRole('link', { name: `Read ${name}'s note`, exact: false })
-      await link.focus()
-      await page.keyboard.press('Enter')
-      await expect(page).toHaveURL(new RegExp(`#field-note-${name.toLowerCase()}$`))
-      const article = page.getByRole('article', { name: new RegExp(`^${name},`) })
-      await expect(article).toBeFocused()
-      const heading = article.getByRole('heading')
+    for (const [name, title] of [['marco', 'On checking'], ['anna', 'On gifting'], ['theo', 'On caring'], ['jessica', 'On being']]) {
+      await page.evaluate(hash => { window.location.hash = hash }, `field-note-${name}`)
+      const heading = page.getByRole('article', { name: new RegExp(`^${title}`) }).getByRole('heading')
       await expect(heading).toBeInViewport()
       const top = await heading.evaluate(node => node.getBoundingClientRect().top)
       const headerBottom = await page.locator('header').evaluateAll(nodes => Math.max(0, ...nodes

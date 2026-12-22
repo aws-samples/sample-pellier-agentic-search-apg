@@ -131,12 +131,9 @@ describe('Footer — masthead', () => {
     expect(footer.querySelector('img[src*="/payment/"]')).toBeNull()
   })
 
-  it('renders the retail assurances as discrete items', () => {
+  it('leaves shipping and returns to the strip under the shared bar', () => {
     renderFooter()
-    const list = screen.getByTestId('footer-service-items')
-    FOOTER.BOTTOM_STRIP.SERVICE_ITEMS.forEach((item) => {
-      expect(within(list).getByText(item)).toBeInTheDocument()
-    })
+    expect(screen.getByTestId('footer')).not.toHaveTextContent(/shipping|returns/i)
   })
 })
 

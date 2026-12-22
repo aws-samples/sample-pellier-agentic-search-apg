@@ -1,0 +1,58 @@
+/* Stories: one column of rows, picture then words, on the storefront's own edges. */
+.stories {
+  padding-block: 56px 72px;
+  font-family: var(--dl-font-sans);
+}
+.stories-title {
+  margin: 0;
+  font-size: clamp(34px, 4.4vw, 60px);
+}
+.stories-lead {
+  max-width: 54ch;
+  margin: 18px 0 48px;
+  color: var(--dl-ink-2);
+  font-size: 19px;
+  line-height: 1.55;
+}
+.story {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 20px;
+  padding-block: 32px;
+  border-top: 1px solid var(--dl-line);
+  scroll-margin-top: calc(var(--pellier-surface-bar-height, 64px) + 72px);
+}
+.story-photo {
+  aspect-ratio: 5 / 4;
+  overflow: hidden;
+  border-radius: var(--pellier-image-radius-lg);
+  background: var(--dl-paper-2);
+}
+.story-who {
+  margin: 0;
+  color: var(--dl-muted);
+  font-size: 14px;
+}
+.story-title {
+  margin: 8px 0 12px;
+  color: var(--dl-ink);
+  font-family: var(--dl-font-heading);
+  font-size: clamp(24px, 2.4vw, 30px);
+  font-weight: 500;
+  letter-spacing: var(--dl-track-tight);
+  line-height: 1.15;
+}
+.story-body {
+  max-width: 54ch;
+  margin: 0;
+  color: var(--dl-ink-2);
+  font-size: 16px;
+  line-height: 1.65;
+}
+@media (min-width: 760px) {
+  .story {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: 40px;
+  }
+}

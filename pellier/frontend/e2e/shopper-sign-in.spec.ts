@@ -133,6 +133,7 @@ test('choosing a shopper in the panel signs in, switching changes the principal,
 
   // Choosing Theo in the panel signs Theo in; the next turn runs as Theo.
   await page.getByTestId('header-ask-pellier').click()
+  await page.getByTestId('ask-account').click()
   await page.getByTestId('ask-switch-shopper').click()
   await page.getByTestId('ask-shopper-theo').click()
   await expect(page.getByTestId('ask-signed-in-name')).toHaveText('Theo')
@@ -153,6 +154,7 @@ test('choosing a shopper in the panel signs in, switching changes the principal,
   await page.getByTestId('header-ask-pellier').click()
   await expect(page.getByTestId('ask-signed-in-name')).toHaveText('Anna')
   const reloaded = page.waitForEvent('load')
+  await page.getByTestId('ask-account').click()
   await page.getByTestId('ask-sign-out').click()
   await reloaded
   await expect(page.getByTestId('ask-shopper-anna')).not.toHaveAttribute('aria-pressed')

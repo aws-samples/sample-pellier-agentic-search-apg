@@ -1,9 +1,9 @@
 /**
  * A small status pill in one of three roles.
  *
- * Green means good or done (In stock, Delivered, Approved, ALLOW, Recorded
- * once). Red means blocked or needing attention (Sold out, Returned, DENY,
- * Declined, Not found). Neutral grey is pending. Copper is never a status
+ * Green means good or done (Approved, ALLOW, Recorded once). Red means blocked
+ * or needing attention (Sold out, DENY, Declined, Not found). Neutral grey is
+ * pending, or a fact that is neither (Returned, Ships from Austin). Copper is never a status
  * color; a pending tag may carry the pulsing copper dot while someone waits.
  * The word always carries the meaning, so the tag reads without its color.
  */

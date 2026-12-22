@@ -75,7 +75,7 @@ const SPEC_FILES: string[] = [
   'components/Header.tsx',
   'components/ProductCard.tsx',
   'components/ReasoningChip.tsx',
-  'components/StoryboardTeaser.tsx',
+  'components/FieldNotes.tsx',
   'components/Footer.tsx',
   'components/AuthModal.tsx',
   'components/ProductAvailabilityPanel.tsx',

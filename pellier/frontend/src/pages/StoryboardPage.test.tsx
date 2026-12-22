@@ -6,9 +6,8 @@
  * Coverage:
  *   - Header renders with Storyboard in the ink-highlighted
  *     current-page state (Req 1.13.4).
- *   - The 4-card Storyboard grid renders verbatim from copy.ts
- *     (Req 1.13.1 / reuse of Req 1.9).
- *   - The four FieldNotes essays replace the old coming-soon line.
+ *   - The editors' note and the four customer stories render from copy.ts,
+ *     each story once.
  *   - Footer renders, matching the About page (Req 1.13.1).
  *
  * Context providers (AuthContext, CartContext, UIContext) are mocked
@@ -86,7 +85,7 @@ vi.mock('../contexts/UIContext', () => ({
 }))
 
 import StoryboardPage from './StoryboardPage'
-import { STORYBOARD_TEASERS } from '../copy'
+import { STORIES, STORIES_PAGE } from '../copy'
 
 /**
  * StoryboardPage nests `<Header>` which renders a `<Link to="/workshop">`,
@@ -124,46 +123,22 @@ describe('StoryboardPage - header current-page state (Req 1.13.4)', () => {
   })
 })
 
-describe('StoryboardPage - 4-card storyboard grid (Req 1.13.1)', () => {
-  it('renders the reused StoryboardTeaser with all 4 cards', () => {
+describe('StoryboardPage - the stories', () => {
+  it('opens with the editors, then tells each customer\'s story once, in lab order', () => {
     renderStoryboard()
-
-    // The teaser section is present.
-    const teaser = screen.getByTestId('storyboard-teaser')
-    expect(teaser).toBeInTheDocument()
-
-    // 4 cards, not 1 (never collapse into a single editorial block).
-    // Scope to the teaser region so Footer `<li>` elements do not leak
-    // into the listitem count.
-    const cards = within(teaser).getAllByRole('listitem')
-    expect(cards).toHaveLength(4)
-
-    // Spot-check the four authored eyebrows appear.
-    STORYBOARD_TEASERS.forEach((_card, i) => {
-      expect(
-        screen.getByTestId(`storyboard-card-${i}`),
-      ).toBeInTheDocument()
+    const section = within(screen.getByTestId('field-notes'))
+    expect(section.getByRole('heading', { level: 1 })).toHaveTextContent(STORIES_PAGE.TITLE)
+    const stories = section.getAllByRole('article')
+    expect(stories.map(story => story.id)).toEqual([
+      'field-note-anna', 'field-note-marco', 'field-note-theo', 'field-note-jessica',
+    ])
+    STORIES.forEach((story, index) => {
+      const row = within(stories[index])
+      expect(row.getByRole('heading', { level: 2, name: story.title })).toBeInTheDocument()
+      expect(row.getByText(story.body)).toBeInTheDocument()
+      expect(row.getByRole('img', { name: story.imageAlt })).toBeInTheDocument()
+      expect(section.getAllByText(story.title)).toHaveLength(1)
     })
-  })
-})
-
-describe('StoryboardPage - Field Notes essay surface', () => {
-  it('renders the FieldNotes section with five essays', () => {
-    renderStoryboard()
-
-    // The section mounts and carries five field notes, one per
-    // persona archetype (editorial + Anna + Marco + Theo + Jessica, in lab order).
-    const section = screen.getByTestId('field-notes')
-    expect(section).toBeInTheDocument()
-    for (let i = 0; i < 5; i++) {
-      expect(screen.getByTestId(`field-note-${i}`)).toBeInTheDocument()
-    }
-  })
-
-  it('no longer renders the old coming-soon placeholder line', () => {
-    renderStoryboard()
-    // The old coming-soon placeholder has been replaced by FieldNotes.
-    expect(screen.queryByTestId('storyboard-coming-soon')).not.toBeInTheDocument()
   })
 })
 

@@ -86,12 +86,37 @@ describe('identity in the Ask Pellier panel', () => {
     )
   })
 
-  it('does not name the signed-in shopper twice: the shopper row says it, the header does not', () => {
+  it('names the signed-in shopper on one button, which opens the shopper row and session facts', () => {
     state.signedInAs = 'marco'
     render(<ChatDrawer />)
     expect(screen.queryByTestId('ask-panel-subtitle')).toBeNull()
-    expect(screen.queryByText(/, signed in$/)).toBeNull()
-    expect(screen.getByRole('group', { name: 'Signed in as' })).toBeInTheDocument()
+    const account = screen.getByRole('button', { name: 'Marco, shopper and session' })
+    expect(account).toHaveAttribute('aria-expanded', 'false')
+    const menu = screen.getByTestId('ask-account-menu')
+    expect(menu).toHaveAttribute('hidden')
+
+    fireEvent.click(account)
+    expect(account).toHaveAttribute('aria-expanded', 'true')
+    expect(menu).not.toHaveAttribute('hidden')
+    expect(within(menu).getByRole('group', { name: 'Signed in as' })).toBeInTheDocument()
+    expect(menu).toContainElement(screen.getByTestId('status-lines'))
+  })
+
+  it('closes the menu on Escape without closing the panel, and gives focus back', () => {
+    state.signedInAs = 'marco'
+    const page = vi.fn()
+    window.addEventListener('keydown', page)
+    try {
+      render(<ChatDrawer />)
+      const account = screen.getByTestId('ask-account')
+      fireEvent.click(account)
+      fireEvent.keyDown(screen.getByTestId('ask-switch-shopper'), { key: 'Escape' })
+      expect(screen.getByTestId('ask-account-menu')).toHaveAttribute('hidden')
+      expect(account).toHaveFocus()
+      expect(page).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('keydown', page)
+    }
   })
 
   it('puts the four shoppers in the empty state, not in a strip above the thread', () => {
@@ -107,8 +132,11 @@ describe('identity in the Ask Pellier panel', () => {
     expect(state.dismissDrawer).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps the session facts under the header', () => {
+  it('keeps the session facts one click away while signed out too', () => {
     render(<ChatDrawer />)
+    expect(screen.getByTestId('ask-account-menu')).toHaveAttribute('hidden')
+    fireEvent.click(screen.getByRole('button', { name: 'Session' }))
+    expect(screen.getByTestId('ask-account-menu')).not.toHaveAttribute('hidden')
     expect(screen.getByText('Session details')).toBeInTheDocument()
     expect(screen.getByTestId('status-lines')).toBeInTheDocument()
   })

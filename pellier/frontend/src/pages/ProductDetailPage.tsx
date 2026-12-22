@@ -29,7 +29,7 @@ import { imageSrc } from '../utils/assetPath'
 import ReasoningChip from '../components/ReasoningChip'
 import ResponsiveImage from '../components/ResponsiveImage'
 import ProductPhotoUnavailable from '../components/ProductPhotoUnavailable'
-import { TraceChip } from '../shared'
+import { dispatchLine } from '../utils/dispatchLine'
 import { useFocusTrap } from '../shared/useFocusTrap'
 import { useCart } from '../contexts/CartContext'
 import { useUI } from '../contexts/UIContext'
@@ -101,14 +101,6 @@ function viewFromRemote(detail: PellierProductDetail): ProductView {
     badge: detail.badge ?? undefined,
     tags: detail.tags,
   }
-}
-
-/**
- * Provenance chips over committed catalog tags — the same derivation
- * `ProductCard` uses, so the card and the page cite identical signals.
- */
-function catalogSignals(tags: string[]): string[] {
-  return tags.slice(0, 4).map(tag => `tag.match · ${tag}`)
 }
 
 export default function ProductDetailPage() {
@@ -304,7 +296,8 @@ export default function ProductDetailPage() {
 
   const availability: ProductAvailability | null = detail?.availability ?? null
   const description = detail?.description?.trim() || null
-  const signals = catalogSignals(view.tags)
+  const signals = view.tags.slice(0, 4)
+  const dispatch = dispatchLine(availability)
 
   return (
     <div data-testid="product-detail-page" className="pellier-page-surface min-h-dvh bg-page">
@@ -439,6 +432,39 @@ export default function ProductDetailPage() {
                 </span>
               </div>
 
+              {/* Buying comes before reading: the warehouse table stays below the
+                  description, and one line here says what it adds up to. */}
+              <div className="flex flex-col gap-3">
+                {dispatch ? (
+                  <p data-testid="product-dispatch" className="font-sans text-[14px] text-ink-2">
+                    {dispatch}
+                  </p>
+                ) : null}
+                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                  <button
+                    type="button"
+                    data-testid="product-detail-add"
+                    onClick={() => handleAddToBag(view)}
+                    className="pellier-action min-w-[200px] flex-1"
+                  >
+                    {PRODUCT_DETAIL.ADD_TO_BAG}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="product-detail-ask"
+                    onClick={() => openDrawerWithQuery(PRODUCT_DETAIL.askQuestion(view.name))}
+                    className="pellier-action-quiet min-h-[46px] justify-center whitespace-nowrap"
+                  >
+                    <Sparkles
+                      className="pellier-concierge-sparkle"
+                      size={15}
+                      aria-hidden="true"
+                    />
+                    {PRODUCT_DETAIL.ASK_LABEL}
+                  </button>
+                </div>
+              </div>
+
               {/* Catalog copy, or an explicit statement that it was not read. */}
               <section aria-labelledby="product-description-heading">
                 <h2
@@ -471,30 +497,6 @@ export default function ProductDetailPage() {
                 loading={loading}
               />
 
-              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-                <button
-                  type="button"
-                  data-testid="product-detail-add"
-                  onClick={() => handleAddToBag(view)}
-                  className="pellier-action min-w-[200px] flex-1"
-                >
-                  {PRODUCT_DETAIL.ADD_TO_BAG}
-                </button>
-                <button
-                  type="button"
-                  data-testid="product-detail-ask"
-                  onClick={() => openDrawerWithQuery(PRODUCT_DETAIL.askQuestion(view.name))}
-                  className="pellier-action-quiet min-h-[46px] justify-center whitespace-nowrap"
-                >
-                  <Sparkles
-                    className="pellier-concierge-sparkle"
-                    size={15}
-                    aria-hidden="true"
-                  />
-                  {PRODUCT_DETAIL.ASK_LABEL}
-                </button>
-              </div>
-
               {view.reasoning ? (
                 <section aria-labelledby="product-why-heading">
                   <h2
@@ -521,19 +523,13 @@ export default function ProductDetailPage() {
                     data-testid="product-detail-signals"
                     className="mt-3 flex flex-wrap gap-1.5"
                   >
-                    {/* `signal` prints the tag itself. The friendly `label`
-                        mode resolves every `tag.match` entry to the same
-                        vocabulary label, which would render four identical
-                        chips; `tool` mode prints the internal signal name,
-                        which belongs in the Builder view, not on a piece. */}
                     {signals.map(signal => (
-                      <TraceChip
+                      <span
                         key={signal}
-                        tool={signal}
-                        variant="provenance"
-                        labelMode="signal"
-                        compact
-                      />
+                        className="rounded-full border border-line px-3 py-1 font-sans text-[14px] text-ink-2 first-letter:uppercase"
+                      >
+                        {signal}
+                      </span>
                     ))}
                   </div>
                 </section>

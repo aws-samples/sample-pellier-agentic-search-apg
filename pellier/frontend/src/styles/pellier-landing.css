@@ -6,8 +6,8 @@
  *   1. The brand aliases. Every `--pellier-*` color resolves to a Daylight
  *      token, so both themes come from daylight-tokens.css alone.
  *   2. The home compositions that utilities express badly: the hero with
- *      its ask bar and moment chips, the product grid, the approach band
- *      and the service strip.
+ *      its ask bar and moment chips, the product grid and
+ *      the approach band.
  *
  * COLOR ROLES (the whole product speaks one language):
  *   ink      filled controls, selection, headings.
@@ -852,7 +852,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* A long stock line ("In stock in Austin and Portland") wraps inside the
+/* A long stock line ("Ships from Austin and Portland") wraps inside the
    card's column at phone widths rather than running into the gutter. */
 .pellier-card .tn-tag {
   align-self: flex-start;
@@ -1046,77 +1046,6 @@
 /* -----------------------------------------------------------------------
  * Service strip. Retail assurances divided by hairlines.
  * ----------------------------------------------------------------------- */
-.pellier-services {
-  width: 100%;
-  background: var(--dl-bg);
-}
-
-.pellier-services-inner {
-  display: grid;
-  max-width: 1560px;
-  margin: 0 auto;
-  padding-inline: var(--pellier-gutter);
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.pellier-service {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 12px;
-  padding: 18px clamp(12px, 1.2vw, 22px);
-  border-top: 1px solid var(--dl-line);
-  color: var(--dl-ink);
-  text-decoration: none;
-}
-
-.pellier-services-inner > :nth-child(-n + 2) {
-  border-top: 0;
-}
-
-.pellier-service-icon {
-  display: inline-flex;
-  flex: 0 0 auto;
-  color: var(--dl-muted);
-}
-
-.pellier-service-copy {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.pellier-service-copy strong {
-  color: var(--dl-ink);
-  font-family: var(--dl-font-sans);
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.3;
-}
-
-.pellier-service-copy span {
-  color: var(--dl-muted);
-  font-family: var(--dl-font-sans);
-  font-size: 13.5px;
-  line-height: 1.4;
-}
-
-@media (min-width: 900px) {
-  .pellier-services-inner {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .pellier-service {
-    border-top: 0;
-    border-left: 1px solid var(--dl-line);
-  }
-
-  .pellier-services-inner > :first-child {
-    border-left: 0;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .pellier-card-photo img,
   .pellier-action,

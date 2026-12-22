@@ -285,6 +285,7 @@ for (const [width, theme] of [[1440, 'light'], [390, 'dark']] as const) {
     expect(overflow).toBeLessThanOrEqual(0)
 
     // Choosing Marco is still a shopper switch, with its own session.
+    await drawer.getByTestId('ask-account').click()
     await drawer.getByTestId('ask-switch-shopper').click()
     await drawer.getByTestId('ask-shopper-marco').click()
     await expect(drawer.getByTestId('ask-signed-in-name')).toHaveText('Marco')

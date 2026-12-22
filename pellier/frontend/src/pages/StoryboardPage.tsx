@@ -1,5 +1,5 @@
 /**
- * Stories pairs four shopper introductions with their FieldNotes essays.
+ * Stories: the editors' note and one story per customer (`FieldNotes`).
  * Shared storefront chrome stays visible; the floating command pill stays
  * off the editorial pages so it does not overlap the prose.
  */
@@ -8,7 +8,6 @@ import { useNavigate } from 'react-router-dom'
 import FieldNotes from '../components/FieldNotes'
 import Footer from '../components/Footer'
 import Header, { type NavItem } from '../components/Header'
-import StoryboardTeaser from '../components/StoryboardTeaser'
 import { useUI } from '../contexts/UIContext'
 
 const NAV_ROUTES: Record<NavItem, string> = {
@@ -49,7 +48,6 @@ export default function StoryboardPage() {
     >
       <Header current="stories" onNavigate={handleNavigate} />
       <main>
-        <StoryboardTeaser headingLevel={1} />
         <FieldNotes />
       </main>
       <Footer />

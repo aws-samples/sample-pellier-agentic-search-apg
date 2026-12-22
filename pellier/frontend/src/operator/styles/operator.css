@@ -1813,3 +1813,16 @@
 }
 .op-key dd { overflow-wrap: anywhere; word-break: normal; }
 .op-key > div { grid-template-columns: 128px minmax(0, 1fr); }
+
+/* The client's orders: the item leads its maker, and a return, the fact a credit
+   rests on, is the status that stands out. */
+.op-table .op-item-name { font-size: 17px; font-weight: 600; }
+.op-table .op-item-name + .op-row-sub { color: var(--dl-muted); }
+.op-table .op-order-returned { color: var(--dl-ink); font-weight: 600; }
+.op-order-delivered { padding-left: 9px; color: var(--dl-muted); }
+/* A long name wraps; it never squeezes the photo beside it. */
+.op-table .op-thumb,
+.op-table .op-thumb-fallback { min-width: 40px; }
+@media (max-width: 767.98px) {
+  .op-table .op-item-name { font-size: 16px; }
+}

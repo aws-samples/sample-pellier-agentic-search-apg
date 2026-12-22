@@ -170,6 +170,7 @@ test('Theo’s slow sign in again cannot take the session from Anna, who was cho
   await drawer.getByRole('button', { name: 'Sign in again' }).click()
   await reachedServer
 
+  await page.getByTestId('ask-account').click()
   await page.getByTestId('ask-switch-shopper').click()
   await page.getByTestId('ask-shopper-anna').click()
   await expect(page.getByTestId('ask-signed-in-name')).toHaveText('Anna')

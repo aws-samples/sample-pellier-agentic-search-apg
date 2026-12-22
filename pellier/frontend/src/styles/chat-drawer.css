@@ -38,7 +38,7 @@
   flex-shrink: 0;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 8px 10px;
   padding: 12px 16px;
   border-bottom: 1px solid var(--dl-line);
 }
@@ -60,6 +60,7 @@
   font-weight: 500;
   letter-spacing: 0;
   line-height: 1.2;
+  white-space: nowrap;
 }
 .cd-head-meta {
   margin: 0;
@@ -86,6 +87,46 @@
 .cd-close:hover {
   background: var(--dl-paper-2);
   color: var(--dl-ink);
+}
+
+/* The shopper menu's button: the full label of "New conversation" fits beside the
+   longest name in the docked panel. */
+.cd-account {
+  display: inline-flex;
+  min-height: 38px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px 0 6px;
+  border: 1px solid var(--dl-line);
+  border-radius: var(--dl-r-pill);
+  background: transparent;
+  color: var(--dl-ink);
+  font: 500 14px/1.2 var(--dl-font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 160ms ease-out;
+}
+.cd-account:hover,
+.cd-account[aria-expanded='true'] {
+  border-color: var(--dl-line-strong);
+}
+.cd-account-name:first-child {
+  padding-left: 6px;
+}
+.cd-account svg {
+  transition: transform 160ms ease-out;
+}
+.cd-account[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.cd-account-menu {
+  flex-shrink: 0;
+  max-height: 60dvh;
+  overflow-y: auto;
+}
+.cd-account-menu[hidden] {
+  display: none;
 }
 
 /* ---- Shoppers: one row once signed in, four cards while signed out ---- */
@@ -529,6 +570,14 @@
 
 @media (max-width: 767.98px) {
   .cd-head { padding: 12px 14px; }
+  /* No room for the name beside "New conversation": the portrait stands for it. */
+  .cd-new-conversation + .cd-account .cd-account-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
   .cd-shoppers { padding-inline: 14px; }
   .cd-session-details .tn-switches { padding-inline: 14px; }
   .cd-body { padding: 16px 14px; }
@@ -544,6 +593,8 @@
   .cd-send,
   .cd-input-row,
   .cd-close,
+  .cd-account,
+  .cd-account svg,
   .cd-who-chip,
   .cd-who-card,
   .cd-who-switch svg {

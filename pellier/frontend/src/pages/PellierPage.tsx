@@ -7,7 +7,7 @@
  *   → HomeGrid: "This week at Pellier" (or the shopper's edit), one stock
  *     line per card, starting on the first screen, then the rest of the
  *     catalog twelve pieces a page
- *   → the approach band, the service strip and the footer
+ *   → the approach band and the footer
  *
  * Ask Pellier docks beside all of this as a 440px panel (ChatDrawer), open
  * by default on desktop; the shoppers are chosen there. A question from the
@@ -21,7 +21,6 @@ import Header, { type NavItem } from '../components/Header'
 import PellierHero from '../components/PellierHero'
 import { AskForm, AskSuggestions } from '../components/AskBar'
 import PellierApproach from '../components/PellierApproach'
-import PellierServiceStrip from '../components/PellierServiceStrip'
 import HomeGrid from '../components/HomeGrid'
 import Footer from '../components/Footer'
 import SearchResults, { StoreFailedNotice } from '../components/SearchResults'
@@ -133,7 +132,6 @@ export default function PellierPage() {
             store makes its case before it offers the proof. */}
         <PellierApproach />
 
-        <PellierServiceStrip />
       </main>
 
       <Footer />

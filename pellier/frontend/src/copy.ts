@@ -269,6 +269,10 @@ export const ASK_PANEL = {
   SIGNED_IN_AS: "Signed in as",
   /** Opens the other three shoppers beside the signed-in one. */
   SWITCH: "Switch shopper",
+  /** The panel's one menu: who is signed in, and the session facts. */
+  SESSION: "Session",
+  SESSION_DETAILS: "Session details",
+  accountFor: (name: string): string => `${name}, shopper and session`,
   /** A fresh conversation as the same shopper, quoted by the Lab 3 guide. */
   NEW_CONVERSATION: "New conversation",
   newConversationStarted: (name: string): string =>
@@ -378,19 +382,6 @@ export const PELLIER_APPROACH = {
 } as const;
 
 /**
- * Service strip above the footer. The shipping and returns numbers match
- * `FOOTER.BOTTOM_STRIP.SERVICE_ITEMS`; change both together.
- */
-export const SERVICE_STRIP = {
-  ITEMS: [
-    { title: "Complimentary shipping", body: "On orders over $150" },
-    { title: "Easy returns", body: "30-day returns and exchanges" },
-    { title: "Thoughtful gift wrapping", body: "Complimentary on all orders" },
-    { title: "Concierge support", body: "We are here to help" },
-  ],
-} as const;
-
-/**
  * Product detail page (`/product/:id`).
  *
  * Every claim here is either structural chrome or a label over a value the
@@ -418,6 +409,11 @@ export const PRODUCT_DETAIL = {
   WAREHOUSE_EMPTY: "No warehouse holds this piece right now.",
   shipWindow: (min: number, max: number): string =>
     min === max ? `Ships in ${min} days` : `Ships in ${min} to ${max} days`,
+  IN_STOCK: "In stock.",
+  SOLD_OUT: "Sold out at every warehouse.",
+  /** The warehouse that holds the piece and ships it soonest. */
+  dispatch: (city: string, min: number, max: number): string =>
+    `In stock. Ships from ${city} in ${min === max ? min : `${min} to ${max}`} ${max === 1 ? "day" : "days"}.`,
   WHY_HEADING: "Why this piece",
   SIGNALS_HEADING: "Details at a glance",
   MORE_HEADING: "More from the collection",
@@ -478,65 +474,51 @@ export const REASONING = {
   DEFAULT_CONTEXT: "Gift-ready: signature packaging, arrives tomorrow",
 } as const;
 
-// Storyboard teaser cards (Requirement 1.9.4)
-//
-// Each card composes to the eyebrow line
-//   `{badge} {volume}: {theme}` above the Instrument Sans title,
-// followed by a 2-3 sentence excerpt and the terracotta `link`. See
-// StoryboardTeaser.tsx for the rendering contract.
-export interface StoryboardTeaser {
-  badge: string;
-  volume: string;
-  theme: string;
+// The Stories page: the editors' note opens it, then one story per customer, in lab
+// order, each beside its picture. `id` is the story's anchor on the page.
+export interface Story {
+  id: string;
+  who: string;
   title: string;
-  excerpt: string;
-  link: string;
-  noteId: string;
+  body: string;
   imageUrl: string;
   imageAlt: string;
 }
-export const STORYBOARD_TEASERS: StoryboardTeaser[] = [
+export const STORIES_PAGE = {
+  TITLE: "A few familiar faces.",
+  LEAD:
+    "A store that knows its floor should understand \u201ca linen piece that travels well\u201d as readily as \u201clinen camp shirt.\u201d You know what you want before you know its name.",
+} as const;
+export const STORIES: Story[] = [
   {
-    badge: "FIELD NOTE",
-    volume: "No. 01",
-    theme: "Anna",
+    id: "field-note-anna",
+    who: "Anna, a gift-giver",
     title: "On gifting as a practiced art.",
-    excerpt: "A gift for $100 or less, in stock, with no candles.",
-    link: "Read Anna's note \u203a",
-    noteId: "field-note-anna",
+    body: "Anna is choosing a housewarming gift for $100 or less. It needs to be in stock, and candles are off the list. Even when she asks for another idea, those requirements still matter.",
     imageUrl: "/products/story-edit.png",
     imageAlt: "Linen fabrics in white, oat, sage, charcoal and grey fanned across a pale wood table, with a stoneware cup, a coiled leather strap and black shears",
   },
   {
-    badge: "FIELD NOTE",
-    volume: "No. 02",
-    theme: "Marco",
+    id: "field-note-marco",
+    who: "Marco, a regular",
     title: "On checking before the trip.",
-    excerpt: "The right piece needs a reliable stock count and dispatch window.",
-    link: "Read Marco's note \u203a",
-    noteId: "field-note-marco",
+    body: "Seven orders, from a Hadley linen shirt to a leather holdall, point to travel. Before his next trip, Marco wants the count in Brooklyn and the dispatch window. A piece the store does not carry needs a different answer from one that is sold out.",
     imageUrl: "/products/story-summer.png",
     imageAlt: "A folded linen shirt tied with twine and dried wheat on an oak window ledge, a charcoal stoneware mug beside it",
   },
   {
-    badge: "FIELD NOTE",
-    volume: "No. 03",
-    theme: "Theo",
+    id: "field-note-theo",
+    who: "Theo, a slow shopper",
     title: "On caring for what you keep.",
-    excerpt: "A chipped bowl, an open ticket, and a case that stays his own.",
-    link: "Read Theo's note \u203a",
-    noteId: "field-note-theo",
+    body: "Theo's orders trace a path from a brass incense holder to ceramic tumblers, a stoneware pour-over set and a wabi-sabi bowl. The bowl arrived chipped, and he wants an update on his ticket. Sharing a home with Jessica does not give him access to her case.",
     imageUrl: "/products/story-makers.png",
     imageAlt: "A freshly thrown charcoal stoneware bowl on a potter's wheel against a white plaster wall",
   },
   {
-    badge: "FIELD NOTE",
-    volume: "No. 04",
-    theme: "Jessica",
+    id: "field-note-jessica",
+    who: "Jessica, a returning customer",
     title: "On being made whole.",
-    excerpt: "Two pieces went back; a person decides the credit.",
-    link: "Read Jessica's note \u203a",
-    noteId: "field-note-jessica",
+    body: "Jessica's sage waffle robe and reed diffuser were received back at the store. She paid $64 and $36, making a $100 credit request. Nadia must approve the request before a credit can be issued; asking again must not issue it twice.",
     imageUrl: "/products/house-waffle-bath-robe-sage.png",
     imageAlt: "A sage waffle-weave cotton bath robe hanging on a hook in a pale bathroom",
   },
@@ -599,14 +581,6 @@ export const FOOTER = {
     "Nothing here charges a card. Products, prices, reviews, and availability are synthetic data built for this workshop. AI-generated imagery is for illustrative purposes only.",
   BOTTOM_STRIP: {
     COPYRIGHT: "\u00a9 Pellier",
-    /** Retail assurances, moved out of the hero capabilities strip so that
-     * strip can stay focused on agent claims. The shipping and returns
-     * figures must match SERVICE_STRIP.ITEMS below; two numbers for one
-     * policy is the kind of quiet contradiction a participant notices. */
-    SERVICE_ITEMS: [
-      "Free shipping over $150",
-      "Returns within 30 days",
-    ],
     /** The repository is MIT, explicitly NOT MIT-0. Formal individual
      * attribution remains in NOTICE; the storefront credits the team and
      * links to the source. Keep this in step with LICENSE and NOTICE. */

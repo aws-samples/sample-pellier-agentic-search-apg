@@ -13,8 +13,8 @@
  * cards give way to `ShopperBar`, one row: the verified shopper (or "Not
  * signed in"), "Switch shopper" (or "Choose a shopper") and, signed in, "Sign
  * out". Opening it unfolds the four choices in a 2×2 grid (they exist only while it is
- * open) and folds again once a sign-in completes. After a choice, on the
- * cards or the chips, focus lands on "Switch shopper".
+ * open) and folds again once a sign-in completes. In the panel this row sits in
+ * the shopper menu, whose button takes focus after a choice.
  *
  * Staff never appear: the list is the four demo shoppers, not the profile
  * read.
@@ -27,7 +27,7 @@ import { getPersonaPhoto } from '../data/personaPhotos'
 import { SHOPPER_ORDER, shopperName, useShopperSignIn } from '../hooks/useShopperSignIn'
 import { isRequestsLimited, type WorkshopShopper } from '../services/passwordAuth'
 
-function Portrait({ id, size }: { id: WorkshopShopper; size: number }) {
+export function Portrait({ id, size }: { id: WorkshopShopper; size: number }) {
   return (
     <img
       className="cd-who-av"
@@ -109,20 +109,26 @@ export function ShopperCards() {
   )
 }
 
-/** One row, with the four shoppers a click away. */
-export function ShopperBar() {
+/**
+ * One row, with the four shoppers a click away. The panel keeps it in the shopper
+ * menu, so `onLanded` tells the panel a choice landed: the row is about to fold away,
+ * and focus belongs on the menu's button. Without it, focus lands on "Switch shopper".
+ */
+export function ShopperBar({ onLanded }: { onLanded?: () => void } = {}) {
   const [open, setOpen] = useState(false)
   const panelId = useId()
   const switchRef = useRef<HTMLButtonElement>(null)
   const { pick, signOut, busy, error, switching, signedInAs } = useChoice(() => {
     setOpen(false)
-    switchRef.current?.focus()
+    if (onLanded) onLanded()
+    else switchRef.current?.focus()
   })
 
   useEffect(() => {
     if (!focusBarAfterChoice) return
     focusBarAfterChoice = false
-    switchRef.current?.focus()
+    if (onLanded) onLanded()
+    else switchRef.current?.focus()
   }, [])
 
   return (

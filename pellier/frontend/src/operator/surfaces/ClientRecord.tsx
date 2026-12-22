@@ -218,8 +218,8 @@ const ClientRecordPage: React.FC = () => {
                     <td className="op-num">${order.amountPaid}</td>
                     <td>
                       {order.returned
-                        ? <StatusTag tone="blocked">Returned</StatusTag>
-                        : <StatusTag tone="good">Delivered</StatusTag>}
+                        ? <StatusTag tone="pending" className="op-order-returned">Returned</StatusTag>
+                        : <span className="op-order-delivered">Delivered</span>}
                     </td>
                   </tr>
                 ))}
