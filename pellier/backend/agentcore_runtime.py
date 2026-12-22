@@ -67,7 +67,7 @@ def _env_flag(name: str, *, default: bool) -> bool:
 
 def _answered(
     dispatcher: Any, response: Any, *, rail: str, stop_reason: str, remembered: list,
-    remembered_error: Optional[str] = None,
+    owned: list, remembered_error: Optional[str] = None,
 ) -> Dict[str, Any]:
     """The Runtime's reply for a completed turn: the answer and what the agent was given."""
     return {
@@ -92,6 +92,8 @@ def _answered(
         # prompt, reported the same way.
         "remembered": list(remembered),
         "remembered_error": remembered_error,
+        # The purchases named ahead of the prompt. No tool call records them.
+        "owned": list(owned),
         # How the agent's turn ended, for the receipt. A truncated turn
         # never reaches here; it is rejected before.
         "stop_reason": stop_reason,
@@ -185,6 +187,7 @@ try:
             build_conversation_prompt,
             build_owned_prompt,
             build_remembered_prompt,
+            owned_piece_names,
         )
 
         # Tools execute only through Gateway MCP under the caller's identity.
@@ -258,6 +261,7 @@ try:
 
         from services import active_requirements
 
+        owned = owned_piece_names(payload.get("owned"))
         requirements_turn = active_requirements.bind_turn(
             session_id=session_id, principal=user_id, message=prompt,
             conversation_history=history,
@@ -266,7 +270,7 @@ try:
             response = dispatcher(
                 build_owned_prompt(
                     build_remembered_prompt(build_conversation_prompt(prompt, history), remembered),
-                    payload.get("owned"),
+                    owned,
                 )
             )
             active_requirements.remember_managed_turn()
@@ -286,7 +290,7 @@ try:
             }
         return _answered(dispatcher, response, rail=rail, stop_reason=stop_reason,
                          remembered=[item["record_id"] for item in remembered],
-                         remembered_error=remembered_error)
+                         owned=owned, remembered_error=remembered_error)
 
 except ImportError:
     logger.info("bedrock-agentcore not installed — Runtime entrypoint disabled")

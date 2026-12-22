@@ -72,7 +72,7 @@ def build_remembered_prompt(message: str, preferences: Any) -> str:
 
 
 def owned_piece_names(value: Any) -> List[str]:
-    """The well-formed product names in ``value``, bounded, in order.
+    """The well-formed product names in ``value``, each once, bounded, in order.
 
     The managed Runtime receives these in its payload. They shape a suggestion and
     grant nothing, and anything that is not a short name is left out.
@@ -80,7 +80,8 @@ def owned_piece_names(value: Any) -> List[str]:
     if not isinstance(value, list):
         return []
     names = [" ".join(item.split()) for item in value if isinstance(item, str)]
-    return [name for name in names if 0 < len(name) <= _OWNED_NAME_LIMIT][:_OWNED_LIMIT]
+    kept = dict.fromkeys(name for name in names if 0 < len(name) <= _OWNED_NAME_LIMIT)
+    return list(kept)[:_OWNED_LIMIT]
 
 
 def build_owned_prompt(message: str, owned: Any) -> str:

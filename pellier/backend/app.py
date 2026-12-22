@@ -1075,6 +1075,7 @@ async def chat_stream(
                     STATUS_UNDERSTANDING,
                     STATUS_WRITING,
                     TurnSteps,
+                    owned_receipt,
                     remembered_receipt,
                     status_event,
                 )
@@ -1104,6 +1105,8 @@ async def chat_stream(
                         managed_result.remembered, managed_result.remembered_error,
                         read=turn_identity.authenticated,
                     ),
+                    # What the Runtime reports it used, for the same reason.
+                    owned=owned_receipt(managed_result.owned),
                     rail="gateway-mcp",
                     note=_managed_route_note(managed_result, request.skill_mode, managed_agent),
                     stop_reason=managed_result.stop_reason or None,

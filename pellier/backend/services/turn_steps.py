@@ -584,6 +584,16 @@ def remembered_receipt(
     return {**receipt, "records": records}
 
 
+def owned_receipt(names: Sequence[str]) -> Optional[Dict[str, Any]]:
+    """The Router step's evidence for purchases the app named ahead of the prompt.
+
+    The app reads them under the shopper's row-level security and sends them with
+    the request. That is no tool call, so no Gateway decision or ``tool_audit`` row
+    records it; this is where it shows. ``None`` when none were sent.
+    """
+    return {"items": len(names), "source": "Aurora PostgreSQL"} if names else None
+
+
 def granted_tools(tool_names: Sequence[str]) -> List[str]:
     """The store tools in a built agent's registry (``agent.tool_names``), in order.
 
@@ -756,6 +766,7 @@ class TurnSteps:
         skill_mode: str,
         memory: Optional[Dict[str, Any]] = None,
         remembered: Optional[Dict[str, Any]] = None,
+        owned: Optional[Dict[str, Any]] = None,
         grant: Optional[Dict[str, Any]] = None,
         rail: str = "in-process",
         note: Optional[str] = None,
@@ -775,7 +786,8 @@ class TurnSteps:
         names the AgentCore Memory records whose preferences it carried
         (:func:`remembered_receipt`), present whenever Memory was read for
         this customer, with no records when the read found none. Either one
-        tags the step Memory. ``grant`` is what the built
+        tags the step Memory. ``owned`` counts the purchases sent to the managed
+        agent (:func:`owned_receipt`). ``grant`` is what the built
         agent may call (:func:`grant_receipt`), on the in-process rail.
         """
         self.agent, self.model_id = agent, model_id
@@ -804,6 +816,7 @@ class TurnSteps:
                 "skill_mode": skill_mode,
                 "memory": memory,
                 "remembered": remembered,
+                "owned": owned,
                 "grant": grant,
                 "note": note,
                 "stop_reason": stop_reason,

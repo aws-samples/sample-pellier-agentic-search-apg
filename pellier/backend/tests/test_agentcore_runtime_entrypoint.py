@@ -194,6 +194,7 @@ def test_entrypoint_runs_fixed_dispatcher_and_returns_observed_evidence(
         # No Memory record was read, so none went ahead of the prompt.
         "remembered": [],
         "remembered_error": None,
+        "owned": [],
         # How the agent's turn ended, for the receipt.
         "stop_reason": "end_turn",
         "orchestration": "dispatcher",
@@ -378,11 +379,13 @@ def test_the_managed_agent_is_told_what_the_shopper_already_has(
         monkeypatch, response=_Response("Tumblers."),
         subject="cognito-sub-theo", customer_id="CUST-THEO",
     )
-    handler({"prompt": "Pick one piece you think I'd love.",
-             "owned": ["Wabi-Sabi Bowl", "  ", 7, "x" * 500, "Stoneware  Pour-Over Set"]}, _Context())
+    result = handler({"prompt": "Pick one piece you think I'd love.",
+                      "owned": ["Wabi-Sabi Bowl", "  ", 7, "x" * 500, "Stoneware  Pour-Over Set",
+                                "Wabi-Sabi Bowl"]}, _Context())
 
     (prompt,) = dispatcher.calls
     assert prompt == (
         "Pieces this shopper already has: Wabi-Sabi Bowl; Stoneware Pour-Over Set.\n"
         f"{OWNED_RULE}\n---\nPick one piece you think I'd love."
     )
+    assert result["owned"] == ["Wabi-Sabi Bowl", "Stoneware Pour-Over Set"], "what the agent was given"

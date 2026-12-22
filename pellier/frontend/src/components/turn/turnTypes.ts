@@ -166,6 +166,8 @@ export interface StepBuilder {
   memory?: { facts: number; orders: number; source: string } | null
   /** The AgentCore Memory records whose preferences the prompt carried, on the Router step. */
   remembered?: { source: string; strategy: string; records: string[]; error?: string | null } | null
+  /** The purchases the app named ahead of the prompt, as the Runtime reported them. No tool call records them. */
+  owned?: { items: number; source: string } | null
   /** What the built agent may call, beside its prompt's rule, on the in-process Router step. */
   grant?: { tools: string[]; rule?: string | null } | null
   note?: string | null

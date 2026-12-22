@@ -220,6 +220,22 @@ describe('evidenceLine', () => {
     expect(memory(route(null))).toBeUndefined()
   })
 
+  it('says which purchases went ahead of the prompt, since no tool call records them', () => {
+    const route = (items: number | null): TurnStep => ({
+      id: 'route', label: 'Understanding your request', status: 'done', tags: ['Router'],
+      builder: { tool: null, intent: 'catalog', owned: items === null ? null : { items, source: 'Aurora PostgreSQL' } },
+    })
+    const sent = (step: TurnStep) => evidenceFacts(step).find(fact => fact.label === 'Sent with the request')?.parts
+    expect(sent(route(4))).toEqual([
+      { kind: 'text', text: '4 items this shopper already owns, read from Aurora PostgreSQL' },
+    ])
+    expect(evidenceLine(route(1))).toBe(
+      'intent catalog; Sent with the request: 1 item this shopper already owns, read from Aurora PostgreSQL',
+    )
+    expect(sent(route(null))).toBeUndefined()
+    expect(evidenceLine(route(null))).toBe('intent catalog')
+  })
+
   it('keeps the Memory record ids folded under the count, each with its copy control', () => {
     render(<StepFacts step={{
       id: 'route', label: 'Understanding your request', status: 'done', tags: ['Router', 'Memory'],

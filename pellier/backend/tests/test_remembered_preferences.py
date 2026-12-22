@@ -232,6 +232,7 @@ def test_the_bridge_ignores_payload_preferences_and_parses_runtime_memory_status
                 "response": "Start with the stoneware.", "rail": "gateway-mcp",
                 "orchestration": "dispatcher", "remembered": ["mem-theo-1", "", 7],
                 "remembered_error": "managed_memory_unavailable",
+                "owned": ["Wabi-Sabi Bowl", "", 7],
             }).encode("utf-8")
 
         def __enter__(self) -> "_Response":
@@ -256,6 +257,7 @@ def test_the_bridge_ignores_payload_preferences_and_parses_runtime_memory_status
 
     assert "preferences" not in bodies[0]
     assert result.remembered_error == "managed_memory_unavailable"
+    assert result.owned == ["Wabi-Sabi Bowl"]
     assert result.remembered == ["mem-theo-1"]
 
 

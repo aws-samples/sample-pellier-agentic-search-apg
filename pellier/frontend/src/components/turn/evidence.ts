@@ -53,6 +53,13 @@ function customerRecordSentence(memory: { facts: number; orders: number; source:
   return `${counted(memory.facts, 'fact')}, ${counted(memory.orders, 'order')} from ${memory.source}`
 }
 
+const OWNED_LABEL = 'Sent with the request'
+
+/** "4 items this shopper already owns, read from Aurora PostgreSQL": sent with the request, not by a tool call. */
+function ownedSentence({ items, source }: { items: number; source: string }): string {
+  return `${items} item${items === 1 ? '' : 's'} this shopper already owns, read from ${source}`
+}
+
 /**
  * How a skill reached the agent, in plain words. "fixed" puts every skill the
  * agent is given into its prompt on each turn; "on demand" means the agent
@@ -84,6 +91,7 @@ export function evidenceLine(step: TurnStep): string {
     if (builder.model_id) parts.push(`model ${builder.model_id}`)
     if (builder.grant) parts.push(grantSentence(builder.agent, builder.grant))
     if (builder.memory) parts.push(customerRecordSentence(builder.memory))
+    if (builder.owned) parts.push(`${OWNED_LABEL}: ${ownedSentence(builder.owned)}`)
     if (builder.remembered?.error) parts.push(rememberedFailedSentence(builder.remembered.error))
     else if (builder.remembered?.records.length) parts.push(rememberedSentence(builder.remembered.records))
     else if (builder.remembered) parts.push(REMEMBERED_NONE)
@@ -144,6 +152,7 @@ function routerMemoryFacts(builder: StepBuilder): EvidenceFact[] {
   if (builder.memory) {
     facts.push({ label: 'Customer record', parts: [text(customerRecordSentence(builder.memory))] })
   }
+  if (builder.owned) facts.push({ label: OWNED_LABEL, parts: [text(ownedSentence(builder.owned))] })
   // Null means Memory was not read for this turn (signed out, or no Memory): no row.
   const remembered = builder.remembered
   if (!remembered) return facts

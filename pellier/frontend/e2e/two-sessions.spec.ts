@@ -120,7 +120,10 @@ async function serve(context: BrowserContext, baseURL: string): Promise<Desk> {
         { type: 'turn_start', turn_id: turn, session_id: body.session_id, principal },
         {
           type: 'step', id: 'route', label: 'Understanding your request', status: 'done', tags: ['Router', 'Memory'],
-          builder: { tool: null, intent: 'catalog', agent: 'Catalog agent', remembered },
+          builder: {
+            tool: null, intent: 'catalog', agent: 'Catalog agent', remembered,
+            owned: shopper === 'theo' ? { items: 4, source: 'Aurora PostgreSQL' } : null,
+          },
         },
         { type: 'content', content: reply },
         { type: 'complete', response: { response: reply, products: [], suggestions: [], turn_id: turn } },
@@ -260,6 +263,8 @@ for (const [width, theme] of [[1440, 'light'], [390, 'dark']] as const) {
     const fold = drawer.getByTestId('turn-fold').last()
     if ((await fold.getAttribute('aria-expanded')) === 'false') await fold.click()
     await expect(drawer.getByText('The agent received one saved preference.')).toBeVisible()
+    await expect(drawer.getByTestId('turn-evidence').last())
+      .toContainText('4 items this shopper already owns, read from Aurora PostgreSQL')
     const records = drawer.getByTestId('turn-memory-records').last()
     await expect(records).not.toHaveAttribute('open', '')
     await records.locator('summary').click()

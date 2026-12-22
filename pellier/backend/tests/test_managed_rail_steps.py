@@ -679,3 +679,29 @@ def test_the_managed_catalog_turn_carries_the_owned_pieces(
     response = managed_app.post("/api/chat/stream", json={"message": "Pick one piece you think I'd love."})
     assert response.status_code == 200
     assert seen["owned"] == ["Wabi-Sabi Bowl"]
+
+
+@pytest.mark.parametrize(("reported", "shown"), [
+    (["Wabi-Sabi Bowl", "Stoneware Pour-Over Set"], {"items": 2, "source": "Aurora PostgreSQL"}),
+    ([], None),
+])
+def test_the_router_step_shows_the_owned_pieces_the_runtime_reports(
+    managed_app: TestClient, monkeypatch: pytest.MonkeyPatch, reported: list, shown: Any,
+) -> None:
+    """The names pass no Gateway and leave no tool row, so the step says they were sent.
+
+    It counts what the Runtime says it gave the agent, never the list the app sent.
+    """
+    from dataclasses import replace
+
+    async def _run(**_kwargs: Any) -> ManagedRuntimeResult:
+        return replace(_support_result(RUNTIME_SKILLS), owned=reported)
+
+    async def _owned(_identity: Any, _intent: str) -> list:
+        return ["Sent", "But", "Unreported"]
+
+    monkeypatch.setattr(runtime_module, "run_agent_on_runtime_result", _run)
+    monkeypatch.setattr(app_module, "_owned_pieces", _owned)
+    events = _events(managed_app.post("/api/chat/stream", json={"message": "Pick one piece."}).text)
+    route = next(e for e in events if e.get("type") == "step" and e.get("id") == "route")
+    assert route["builder"]["owned"] == shown

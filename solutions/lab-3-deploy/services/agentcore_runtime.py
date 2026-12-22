@@ -99,6 +99,8 @@ class ManagedRuntimeResult:
     # the prompt, as it reported them; empty when it sent none.
     remembered: List[str] = field(default_factory=list)
     remembered_error: Optional[str] = None
+    # The purchases the Runtime put ahead of the prompt, as it reported them.
+    owned: List[str] = field(default_factory=list)
     # The handoff ask_a_person returned, for the contact card and the credit notice.
     handoff: Optional[Dict[str, Any]] = None
 
@@ -627,6 +629,7 @@ async def run_agent_on_runtime_result(
             remembered=_reported_names(parsed.get("remembered")),
             remembered_error=("managed_memory_unavailable"
                               if parsed.get("remembered_error") else None),
+            owned=_reported_names(parsed.get("owned")),
             handoff=(dict(handoff) if isinstance(handoff, dict)
                      and handoff.get("type") == "escalation" else None),
         )
